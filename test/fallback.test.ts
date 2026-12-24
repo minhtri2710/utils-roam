@@ -1,0 +1,118 @@
+// The fallback on a session whose settings are the real agent thing's, so setModel is written and followed for real.
+import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, beforeEach, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import {
+	TEST_MODEL_PROVIDER,
+	type TestHarness,
+	type TestServer,
+	testHarness,
+	testServer,
+} from "@earendil-works/pi-roam/v1/testing";
+import { fauxAssistantMessage, LiveDoc, ROOT_CONVERSATION_ID } from "@earendil-works/pi-roam/v1/worker";
+
+const ROOT = fileURLToPath(new URL("../", import.meta.url));
+const LEVELS = { easy: [{ model: "faux/faux-1" }, { model: "elsewhere/faux-thinking" }] };
+const LIMIT = "You have hit your usage limit";
+
+let dir: string;
+let server: TestServer;
+let h: TestHarness;
+let asked: string[] = [];
+
+const settings = (value: unknown) => writeFile(join(dir, "pi-utils.json"), JSON.stringify(value));
+
+before(async () => {
+	dir = await mkdtemp(join(tmpdir(), "utils-roam-"));
+	process.env.PI_CODING_AGENT_DIR = dir;
+	server = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER] }, context);
+});
+beforeEach(async (t) => {
+	asked = [];
+	await settings({ levels: LEVELS });
+	h = await testHarness(server, { plugins: [ROOT], settings: "agent thing" }, context);
+	(t as { after(fn: () => Promise<void>): void }).after(() => h.close(context));
+});
+after(async () => {
+	await server?.close(context);
+	delete process.env.PI_CODING_AGENT_DIR;
+	await rm(dir, { recursive: true, force: true });
+});
+
+const step = (error?: string) => (_sent: unknown, _options: unknown, _state: unknown, model: { id: string }) => {
+	asked.push(model.id);
+	return error === undefined
+		? fauxAssistantMessage("answered")
+		: fauxAssistantMessage("", { stopReason: "error", errorMessage: error });
+};
+
+/** The conversation once nothing changed for a while. */
+async function settled() {
+	const { durable } = await h.harness(context);
+	const live = () => durable.snapshot(LiveDoc, ROOT_CONVERSATION_ID, context);
+	for (let quiet = 0, seen = -1; quiet < 10; quiet++) {
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		if (asked.length !== seen || (await live())?.run !== undefined) quiet = 0;
+		seen = asked.length;
+	}
+	const agent = await (await durable.conversation(ROOT_CONVERSATION_ID, context))!.agent(context);
+	return { model: agent.model?.modelId, failure: (await live())?.runFailure?.reason };
+}
+
+it("goes on once on the level's next model, and stays there", async () => {
+	h.respond([step(LIMIT), step(), step()]);
+	await h.ask("hello", context);
+	assert.deepEqual(await settled(), { model: "faux-thinking", failure: undefined });
+	assert.deepEqual(asked, ["faux-1", "faux-thinking"]);
+	await h.ask("again", context);
+	assert.deepEqual(asked, ["faux-1", "faux-thinking", "faux-thinking"]);
+});
+
+it("ends when every model failed, and still skips them after a restart", async () => {
+	h.respond([step(LIMIT), step(LIMIT), step(), step(LIMIT), step()]);
+	await h.ask("hello", context);
+	assert.deepEqual(await settled(), { model: "faux-thinking", failure: "model_error" });
+	assert.deepEqual(asked, ["faux-1", "faux-thinking"]);
+	await h.restart(context);
+	await h.ask("fine", context);
+	await h.ask("fails again", context);
+	assert.deepEqual(await settled(), { model: "faux-thinking", failure: "model_error" });
+	assert.deepEqual(asked, ["faux-1", "faux-thinking", "faux-thinking", "faux-thinking"]);
+});
+
+it("leaves a refused request, a model in no level and the setting off alone", async () => {
+	for (const [config, error] of [
+		[{ levels: LEVELS }, "401 unauthorized"],
+		[{ levels: { hard: [{ model: "faux/faux-thinking" }] } }, LIMIT],
+		[{ levels: LEVELS, modelFallback: { enabled: false } }, LIMIT],
+	] as const) {
+		asked = [];
+		await settings(config);
+		h.respond([step(error), step()]);
+		await h.ask("hello", context);
+		assert.deepEqual(await settled(), { model: "faux-1", failure: "model_error" });
+		assert.deepEqual(asked, ["faux-1"]);
+	}
+});
+
+it("never switches after a stop", async () => {
+	const { durable } = await h.harness(context);
+	h.respond([
+		async () => {
+			asked.push("faux-1");
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			return fauxAssistantMessage("", { stopReason: "error", errorMessage: LIMIT });
+		},
+		step(),
+	]);
+	const asking = h.ask("hello", context);
+	while (asked.length === 0) await new Promise((resolve) => setTimeout(resolve, 10));
+	await (await durable.conversation(ROOT_CONVERSATION_ID, context))!.abort(context);
+	await asking;
+	assert.deepEqual(await settled(), { model: "faux-1", failure: "aborted" });
+	assert.deepEqual(asked, ["faux-1"]);
+});

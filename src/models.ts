@@ -1,0 +1,45 @@
+// The Pi CLI's `provider/id` names as this session's models.
+import type { ModelId, ProviderId } from "@earendil-works/pi-roam/v1/providers";
+import type { Config, LevelEntry } from "./config.ts";
+
+/** A model provider the session holds: its thing's id, its provider type and whether it offers a model. */
+export type Offer = { readonly provider: ProviderId; readonly type: string; readonly has: (model: ModelId) => boolean };
+export type Choice = { readonly provider: ProviderId; readonly model: ModelId };
+
+/**
+ * The one provider offering the model: of the named type when any is, else of any type (a compatible endpoint keeps no
+ * Pi CLI name). None or several: `undefined`.
+ */
+export function resolveModel(spec: string, offers: readonly Offer[]): Choice | undefined {
+	const slash = spec.indexOf("/");
+	const model = spec.slice(slash + 1) as ModelId;
+	const offering = offers.filter(({ has }) => has(model));
+	const typed = offering.filter(({ type }) => type === spec.slice(0, slash));
+	const [found, ...more] = typed.length > 0 ? typed : offering;
+	return found === undefined || more.length > 0 ? undefined : { provider: found.provider, model };
+}
+
+export const choiceKey = ({ provider, model }: Choice): string => `${provider}/${model}`;
+
+/** The next model after `failed`: from the levels that list it, preset by preset, one that is not `cooling`. */
+export function nextModel(
+	presets: Config["presets"],
+	offers: readonly Offer[],
+	failed: Choice,
+	cooling: (key: string) => boolean,
+): (Choice & Pick<LevelEntry, "thinking">) | undefined {
+	const resolved = presets.map((levels) =>
+		levels.map((level) =>
+			level.flatMap(({ model, thinking }) => {
+				const choice = resolveModel(model, offers);
+				return choice === undefined ? [] : [{ ...choice, ...(thinking !== undefined && { thinking }) }];
+			}),
+		),
+	);
+	const lists = (level: readonly Choice[] | undefined) =>
+		level?.some((choice) => choiceKey(choice) === choiceKey(failed)) === true;
+	const own = [0, 1, 2].filter((level) => resolved.some((levels) => lists(levels[level])));
+	return resolved
+		.flatMap((levels) => own.flatMap((level) => levels[level] ?? []))
+		.find((choice) => choiceKey(choice) !== choiceKey(failed) && !cooling(choiceKey(choice)));
+}

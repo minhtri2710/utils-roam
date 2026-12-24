@@ -1,0 +1,63 @@
+# Utils
+
+Small helpers for Pi Roam's agent, ported from the Pi CLI extension [pi-utils](https://github.com/minhtri2710/pi-utils). They work in every session by themselves; there is nothing to open.
+
+## What it does
+
+| Feature | Setting | Default |
+| --- | --- | --- |
+| A bash output that was cut shows its first third and last two thirds, with a marker naming the missing lines and the full output's file | `bashOutput` | on |
+| An edit's result includes the diff (at most 3000 characters) | `editDiff` | on |
+| A `read` in a script fails when its result was cut, so a script never takes a part for the whole file | none | always on |
+| Short rules for writing scripts are added to the prompt | `codemodeGuide` | off |
+| After a temporary model error or a usage limit, the session switches to the next model of the same level (the active preset first, then the others) and goes on | `modelFallback` | on |
+| Compaction uses a more detailed summary prompt | `compact` | off |
+| A large idle conversation is compacted shortly before its prompt cache expires | `idleCompact` | on |
+
+## Settings
+
+The plugin reads the Pi CLI's `pi-utils.json`, in `PI_CODING_AGENT_DIR` or else `~/.pi/agent`, on the machine Pi Roam runs on. It never writes the file. Changes apply at once. While the file has an error, the last good settings stay and the error is logged.
+
+```json
+{
+  "compact": { "enabled": true, "model": "openai/some-model" },
+  "idleCompact": { "enabled": true, "minTokens": 200000, "minCacheTtlSeconds": 1800 },
+  "activePreset": "main",
+  "presets": [
+    {
+      "name": "main",
+      "levels": {
+        "easy": [{ "model": "openai/small" }, { "model": "anthropic/small" }],
+        "hard": [{ "model": "anthropic/large", "thinking": "high" }]
+      }
+    }
+  ]
+}
+```
+
+Without `presets`, an older top-level `levels` is used as the only preset.
+
+A model is written `provider/id`, as in the Pi CLI. It is matched to a model provider of that type in the session. If there is none, the only provider offering that model id is used. With several, the model is skipped.
+
+## Limits
+
+- Fallback only starts from a model that is listed in a level. It changes the session's model, and it stays changed. A failed model is skipped for 30 minutes. Subagents do not fall back. A restart of the server just as a run fails can lose the switch; send the message again.
+- `compact.model` is used only while a conversation of the session runs on that model. Otherwise the session's own model writes the summary.
+- Idle compaction timers do not survive a restart. Most models' caches are shorter than the default 30 minutes, so nothing happens for them.
+- Pi Roam removes carriage returns from bash output before plugins see it. Progress bars are cleaned up only in output long enough to be cut.
+
+## Differences from pi-utils
+
+- No autocomplete: Pi Roam's composer gives plugins no way to read the draft or show ghost text.
+- No changed description of the `read` tool.
+- No note in the conversation when the model is switched (the session's model setting changes).
+- Rules that are not true in Pi Roam were changed or left out.
+
+## Development
+
+```sh
+npm install --ignore-scripts
+ln -sfn "$(npm root -g)/@earendil-works/pi-roam" node_modules/@earendil-works/pi-roam
+npm run check
+npm test
+```

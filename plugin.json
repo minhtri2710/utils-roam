@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "beowulf.utils",
+	"version": "0.1.0",
+	"title": "Utils",
+	"description": "Small helpers for the agent: clearer bash and edit results, safer reads in scripts, model fallback, a fuller compaction summary and idle compaction.",
+	"icon": "build",
+	"requires": ["pi.harness", "pi.providers", "pi.sessions"]
+}

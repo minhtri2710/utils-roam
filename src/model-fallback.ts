@@ -1,0 +1,106 @@
+// A run that ended on a temporary model error goes on once on the next model of its level. A failed model is skipped until
+// its cooldown ends, so a chain of failures ends when the level has no model left.
+import { type Context, reportError, until, withAbortSignal, withTicks } from "@earendil-works/pi-roam/v1";
+import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
+import type { ProviderId } from "@earendil-works/pi-roam/v1/providers";
+import {
+	type AssistantMessage,
+	type ConversationId,
+	chord,
+	defineDoc,
+	isRetryableAssistantError,
+	LiveDoc,
+	type RunEnd,
+} from "@earendil-works/pi-roam/v1/worker";
+import { type OpenHarness, type SessionSettings, topLevel } from "@earendil-works/pi-roam/v1/worker/harness";
+import { utilsPlugin } from "../plugin.ts";
+import type { Config } from "./config.ts";
+import { type Choice, choiceKey, nextModel, type Offer } from "./models.ts";
+
+const COOLDOWN_MS = 30 * 60_000;
+const SWITCH_MS = 30_000;
+
+/** The models that failed in this session, each with when it may be picked again. */
+const Cooldowns = defineDoc<{ until: Record<string, number> }>({
+	kind: utilsPlugin.id("cooldowns"),
+	version: 1,
+	scope: "session",
+	initial: () => ({ until: {} }),
+	checkpointWhen: () => true,
+});
+
+const SWITCHABLE = /cool(?:ing)?.?down|quota|usage.?limit|(?<![a-z0-9])529(?![a-z0-9])/i;
+const PERMANENT =
+	/(?:\b(?:http(?:\/\d(?:\.\d)?)?|status(?:[\s_-]*code)?|error(?:[\s_-]*code)?|(?<!exit\s)code)["'\s:=]+|^\s*["']?)(?:400|401|403)(?![a-z0-9])(?!(?:\s*(?:ms|s|sec|seconds?|bytes?|chars?|lines?|tokens?)\b))|\b(?:400|401|403)\s+(?:bad[\s_-]*request|invalid[\s_-]*request(?:[\s_-]*error)?)|unauthori[sz]ed|forbidden|invalid.?api.?key|authentication/i;
+
+/** Whether another model may go on after `error`: a passing failure, or a quota or limit; no refused request. */
+export function isTransient(error: string): boolean {
+	return (
+		!PERMANENT.test(error) &&
+		(SWITCHABLE.test(error) ||
+			isRetryableAssistantError({ stopReason: "error", errorMessage: error } as AssistantMessage))
+	);
+}
+
+export type FallbackSources = {
+	readonly config: () => Config;
+	readonly harness: () => OpenHarness | undefined;
+	readonly settings: Parameters<typeof until<SessionSettings | undefined | null>>[0];
+	readonly offers: (context: Context) => Promise<readonly Offer[]>;
+};
+
+export async function fallBack(
+	sources: FallbackSources,
+	id: ConversationId,
+	end: RunEnd,
+	base: Context,
+): Promise<void> {
+	if (end.kind !== "unanswered" || end.reason !== "model_error" || !isTransient(end.detail ?? "")) return;
+	const { modelFallback, presets } = sources.config();
+	const open = sources.harness();
+	if (!modelFallback || presets.length === 0 || open === undefined) return;
+	const { durable } = open;
+	const context = withAbortSignal(AbortSignal.timeout(SWITCH_MS), base);
+	// A subagent's failure is already reported to the agent that waits for it.
+	if (!(await topLevel({ commit: durable.commit.bind(durable), conversationId: id }, context))) return;
+	const conversation = await durable.conversation(id, context);
+	const agent = await conversation?.agent(context);
+	if (conversation === undefined || agent?.model === undefined) return;
+	const failed = { provider: agent.model.provider, model: agent.model.modelId } as Choice;
+
+	const now = Date.now();
+	const cooling = await durable.commit(async (tx) => {
+		const doc = await tx.doc(Cooldowns);
+		const running = Object.entries(doc.until).filter(([, time]) => time > now);
+		doc.until = { ...Object.fromEntries(running), [choiceKey(failed)]: now + COOLDOWN_MS };
+		return new Set(Object.keys(doc.until));
+	}, context);
+	const next = nextModel(presets, await sources.offers(context), failed, (key) => cooling.has(key));
+	const configure = open.objects && withTicks(open.objects.agent, "configure");
+	if (next === undefined || configure === undefined) return;
+
+	const key = conversationKey(id);
+	const model = { provider: next.provider, model: next.model, thinking: next.thinking ?? agent.thinkingLevel };
+	await chord((ctx) => configure.setModel({ conversation: key, model }, ctx), context);
+	// The run goes on only once this worker runs the conversation on the new model.
+	await until(
+		sources.settings,
+		(value) => {
+			const set = value?.known === true ? value.conversations.get(key)?.model : undefined;
+			return set?.provider === model.provider && set.model === model.model;
+		},
+		context,
+	);
+	await open.ready(context);
+	const applied = (await conversation.agent(context)).model;
+	if (applied?.provider !== (model.provider as ProviderId) || applied.modelId !== model.model) {
+		reportError("utils: the fallback model was not applied", new Error(choiceKey(next)), context);
+		return;
+	}
+	await durable.commit(async (tx) => {
+		const live = await tx.doc(LiveDoc, id);
+		// Someone retried, stopped or wrote meanwhile: theirs goes first.
+		if (live.run !== undefined || live.runFailure?.taskId !== end.taskId) return;
+		await conversation.admit(tx, { type: "continue" });
+	}, context);
+}

@@ -1,0 +1,133 @@
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import type { ProviderId } from "@earendil-works/pi-roam/v1/providers";
+import type { Message } from "@earendil-works/pi-roam/v1/worker";
+import { extractSummary, serialize } from "../src/compact.ts";
+import { configFile, parseConfig, readConfig } from "../src/config.ts";
+import { collapseCarriageReturns, headTailView, withEditDiff } from "../src/head-tail.ts";
+import { isTransient } from "../src/model-fallback.ts";
+import { nextModel, type Offer, resolveModel } from "../src/models.ts";
+
+const offer = (provider: string, type: string, ...models: string[]): Offer => ({
+	provider: provider as ProviderId,
+	type,
+	has: (model) => models.includes(model),
+});
+
+it("has pi-utils' defaults, also without a file", () => {
+	const defaults = {
+		bashOutput: true,
+		editDiff: true,
+		codemodeGuide: false,
+		modelFallback: true,
+		compact: { enabled: false },
+		idleCompact: { enabled: true, minTokens: 200_000, minCacheTtlSeconds: 1800 },
+		presets: [],
+	};
+	assert.deepEqual(parseConfig("{}"), defaults);
+	assert.deepEqual(readConfig("/nonexistent/pi-utils.json"), defaults);
+	assert.equal(configFile({ PI_CODING_AGENT_DIR: "/x" }), "/x/pi-utils.json");
+});
+
+it("reads presets from the active one on, and the older levels only without presets", () => {
+	const level = (model: string) => ({ easy: [{ model }] });
+	const presets = [
+		{ name: "one", levels: level("a/1") },
+		{ name: "two", levels: level("b/2") },
+	];
+	const parsed = parseConfig(JSON.stringify({ presets, activePreset: "two", levels: level("c/3") }));
+	assert.deepEqual(
+		parsed.presets.map(([easy]) => easy),
+		[[{ model: "b/2" }], [{ model: "a/1" }]],
+	);
+	assert.deepEqual(parseConfig(JSON.stringify({ levels: level("c/3") })).presets, [[[{ model: "c/3" }], [], []]]);
+});
+
+it("refuses a malformed file", () => {
+	for (const bad of [
+		"{",
+		"[]",
+		'{"compact":{"enabled":1}}',
+		'{"idleCompact":{"minTokens":0}}',
+		'{"levels":{"easy":[{"model":"x"}]}}',
+		'{"presets":[{"name":"a"}]}',
+	])
+		assert.throws(() => parseConfig(bad), bad);
+});
+
+it("resolves a Pi CLI model by provider type, else by its only offer", () => {
+	const offers = [offer("p1", "anthropic", "opus"), offer("p2", "compatible", "opus", "luna")];
+	assert.deepEqual(resolveModel("anthropic/opus", offers), { provider: "p1", model: "opus" });
+	assert.deepEqual(resolveModel("cliproxyapi/luna", offers), { provider: "p2", model: "luna" });
+	assert.equal(resolveModel("cliproxyapi/opus", offers), undefined);
+	assert.equal(resolveModel("cliproxyapi/none", offers), undefined);
+});
+
+it("picks the next model from the failed one's levels, the active preset first, none cooling", () => {
+	const offers = [offer("p", "x", "a", "b", "c", "d")];
+	const failed = resolveModel("x/a", offers)!;
+	const presets = [
+		[[{ model: "x/a" }, { model: "x/b" }], [{ model: "x/d" }], []],
+		[[{ model: "x/c", thinking: "low" as const }], [], []],
+	];
+	const next = (...cooling: string[]) => nextModel(presets, offers, failed, (key) => cooling.includes(key));
+	assert.equal(next()?.model, "b");
+	assert.deepEqual(next("p/b"), { provider: "p", model: "c", thinking: "low" });
+	assert.equal(next("p/b", "p/c"), undefined);
+	assert.equal(
+		nextModel(presets, offers, { ...failed, model: "z" as never }, () => false),
+		undefined,
+	);
+});
+
+it("tells passing model errors from refused requests", () => {
+	for (const error of ["529 overloaded", "usage limit reached", "503 Service Unavailable"])
+		assert.ok(isTransient(error));
+	for (const error of ["401 unauthorized", "status: 400 bad request", "invalid api key", ""])
+		assert.ok(!isTransient(error), error);
+});
+
+it("collapses carriage returns", () => {
+	assert.equal(collapseCarriageReturns("10%\r50%\r100%\ndone\r\nnext\r\n"), "100%\ndone\nnext\n");
+	assert.equal(collapseCarriageReturns("a\r\r\nb\rc"), "a\nc");
+});
+
+it("shows a third of the head and two thirds of the tail", () => {
+	const all = Buffer.from(Array.from({ length: 100 }, (_, i) => `line ${i + 1}\n`).join(""));
+	const lines = headTailView(all.subarray(0, 104), all.subarray(-201), all.length, 100, "/tmp/f", 30, 300).split("\n");
+	assert.equal(lines[9], "line 10");
+	assert.match(lines[10]!, /^\[\.\.\. 70 lines omitted \(lines 11-80, .*sed -n '11,80p' \/tmp\/f \.\.\.\]$/);
+	assert.equal(lines[11], "line 81");
+	const [head, marker, tail] = headTailView(
+		Buffer.from("é".repeat(1000)).subarray(0, 104),
+		Buffer.from("é".repeat(1000)).subarray(-201),
+		2000,
+		1,
+		"/tmp/f",
+		30,
+		300,
+	).split("\n");
+	assert.equal(head, "é".repeat(50));
+	assert.match(marker!, /1 line omitted \(line 1,/);
+	assert.equal(tail, "é".repeat(100));
+});
+
+it("cuts a long diff on a line", () => {
+	assert.equal(withEditDiff("ok.", "-1 a\n+1 b"), "ok.\n\n-1 a\n+1 b");
+	const out = withEditDiff("ok.", Array(200).fill("y".repeat(30)).join("\n"));
+	assert.ok(out.length < 3100);
+	assert.match(out, /y\n\[\.\.\. diff cut at \d+ of 200 lines/);
+});
+
+it("takes the summary out of the answer, and writes the conversation as text", () => {
+	assert.equal(extractSummary("<analysis><summary>no</summary></analysis><summary> yes </summary>"), "yes");
+	assert.equal(extractSummary("plain"), "plain");
+	const messages = [
+		{ role: "user", content: "hi", timestamp: 0 },
+		{ role: "toolResult", content: [{ type: "text", text: "x".repeat(2010) }], timestamp: 0 },
+	] as Message[];
+	assert.match(
+		serialize(messages),
+		/^\[User\]: hi\n\n\[Tool result\]: x{2000}\n\n\[\.\.\. 10 more characters truncated\]$/,
+	);
+});
