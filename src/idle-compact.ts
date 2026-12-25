@@ -20,6 +20,7 @@ export class IdleCompaction {
 	readonly #harness: () => OpenHarness | undefined;
 	readonly #retention: (provider: string) => SimpleStreamOptions["cacheRetention"];
 	readonly #busy: (timers: number) => void;
+	#closed = false;
 
 	constructor(
 		config: () => Config,
@@ -39,6 +40,7 @@ export class IdleCompaction {
 	}
 
 	close(): void {
+		this.#closed = true;
 		for (const timer of this.#timers.values()) clearTimeout(timer);
 		this.#timers.clear();
 	}
@@ -61,7 +63,7 @@ export class IdleCompaction {
 		if (delay === undefined) return;
 		// Nobody comes back to a subagent's conversation.
 		if (!(await topLevel({ commit: durable.commit.bind(durable), conversationId: id }, context))) return;
-		if ((await durable.snapshot(LiveDoc, id, context))?.run !== undefined) return;
+		if ((await durable.snapshot(LiveDoc, id, context))?.run !== undefined || this.#closed) return;
 		this.cancel(id);
 		const timer = setTimeout(
 			() => {
