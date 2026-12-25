@@ -63,17 +63,16 @@ export class IdleCompaction {
 		if (!(await topLevel({ commit: durable.commit.bind(durable), conversationId: id }, context))) return;
 		if ((await durable.snapshot(LiveDoc, id, context))?.run !== undefined) return;
 		this.cancel(id);
-		this.#timers.set(
-			id,
-			setTimeout(
-				() => {
-					this.#compact(id)
-						.catch((error: unknown) => reportError("utils: idle compaction", error, BACKGROUND_CONTEXT))
-						.finally(() => this.cancel(id));
-				},
-				Math.max(0, endedAt + delay - Date.now()),
-			),
+		const timer = setTimeout(
+			() => {
+				this.#compact(id)
+					.catch((error: unknown) => reportError("utils: idle compaction", error, BACKGROUND_CONTEXT))
+					// A run that ended meanwhile armed the next one.
+					.finally(() => this.#timers.get(id) === timer && this.cancel(id));
+			},
+			Math.max(0, endedAt + delay - Date.now()),
 		);
+		this.#timers.set(id, timer);
 		this.#busy(this.#timers.size);
 	}
 

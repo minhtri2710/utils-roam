@@ -185,3 +185,32 @@ it("compacts an idle conversation shortly before its cache expires, unless a new
 	assert.match(await shown(), /IDLE SUMMARY/);
 	await settings({});
 });
+
+it("compacts again after a run that ended while the idle compaction was still working", async () => {
+	const open = await h.harness(context);
+	const conversation = (await open.durable.conversation(ROOT_CONVERSATION_ID, context))!;
+	const shown = async () => JSON.stringify((await conversation.context(context)).messages);
+	const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+	let summarizing = false;
+	const answer = () => fauxAssistantMessage("w".repeat(120_000));
+	await settings({ idleCompact: { minTokens: 1, minCacheTtlSeconds: 10 } });
+	h.respond([
+		(_sent, _options, _state, model) => {
+			Object.assign(model, { promptCache: { short: 11 } });
+			return answer();
+		},
+		async () => {
+			summarizing = true;
+			await wait(700);
+			return fauxAssistantMessage("FIRST SUMMARY");
+		},
+		answer(),
+		fauxAssistantMessage("SECOND SUMMARY"),
+	]);
+	await h.ask("go", context);
+	while (!summarizing) await wait(20);
+	await h.ask("meanwhile", context);
+	for (let tries = 0; tries < 40 && !(await shown()).includes("SECOND SUMMARY"); tries++) await wait(100);
+	assert.match(await shown(), /SECOND SUMMARY/);
+	await settings({});
+});

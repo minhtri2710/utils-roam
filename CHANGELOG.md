@@ -5,6 +5,7 @@
 ### Fixed
 
 - A cut bash output keeps lines that end in a carriage return followed by a terminal code.
+- Idle compaction still runs after a run that ended while an earlier idle compaction was working.
 
 ## [0.1.0]
 
