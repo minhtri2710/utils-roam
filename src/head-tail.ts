@@ -15,8 +15,9 @@ export function collapseCarriageReturns(text: string): string {
 		.join("\n");
 }
 
-/** A part of the raw output file as shown. A code after a line's last carriage return is no text: it goes first. */
-const shownText = (part: Buffer) => collapseCarriageReturns(stripVTControlCharacters(part.toString("utf8")));
+/** A part of the raw output file as shown. A code or control character after a line's last carriage return is no text: it goes first. */
+const shownText = (part: Buffer) =>
+	collapseCarriageReturns(stripVTControlCharacters(part.toString("utf8")).replace(/[^\P{Cc}\t\n\r]/gu, ""));
 
 const countLineFeeds = (bytes: Buffer) => {
 	let count = 0;

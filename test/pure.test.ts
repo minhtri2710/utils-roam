@@ -101,6 +101,13 @@ it("keeps a line that ends in a carriage return and a terminal code", () => {
 	assert.equal(headTailView(whole, whole, whole.length, 1, "/tmp/f", 30, 6000), "100%\n");
 });
 
+it("keeps a line that ends in a carriage return and a control character", () => {
+	for (const control of ["\x07", "\x0f", "\x00"]) {
+		const whole = Buffer.from(`10%\r100%\r${control}\n`);
+		assert.equal(headTailView(whole, whole, whole.length, 1, "/tmp/f", 30, 6000), "100%\n");
+	}
+});
+
 it("shows a third of the head and two thirds of the tail", () => {
 	const all = Buffer.from(Array.from({ length: 100 }, (_, i) => `line ${i + 1}\n`).join(""));
 	const lines = headTailView(all.subarray(0, 104), all.subarray(-201), all.length, 100, "/tmp/f", 30, 300).split("\n");
