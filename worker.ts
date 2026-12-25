@@ -7,6 +7,7 @@ import {
 	type ConversationId,
 	chord,
 	defineExtension,
+	type GenerationCheckpoint,
 	GenerationTask,
 	hook,
 	WorkerBusy,
@@ -110,7 +111,10 @@ export default defineFacet((host) => {
 					hook(GenerationTask, {
 						beforeRequest: async (_request, api, context) => {
 							idle.cancel(api.conversationId);
-							asked.set(api.conversationId, (await api.agent(context)).model);
+							// The request's own model: the conversation's may be a newer choice already.
+							const { state } = (await harness()?.durable.getTask(api.taskId, context)) ?? {};
+							const checkpoint = state?.checkpoint as GenerationCheckpoint | undefined;
+							asked.set(api.conversationId, checkpoint?.phase === "request" ? checkpoint.model : undefined);
 							return undefined;
 						},
 						onRunEnd: async (end, api, context) => {

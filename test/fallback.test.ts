@@ -1,6 +1,6 @@
 // The fallback on a session whose settings are the real agent thing's, so setModel is written and followed for real.
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, it } from "node:test";
@@ -157,6 +157,58 @@ it("leaves a model someone chose while the failing request ran, and does not tak
 	await h.ask("hello", context);
 	assert.deepEqual(await settled(), { model: "faux-thinking", failure: "model_error" });
 	assert.deepEqual(asked, ["faux-1"]);
+});
+
+it("leaves a model someone chose while the failing request was still prepared", async () => {
+	const slow = join(dir, "slow");
+	await mkdir(slow);
+	const files = {
+		"plugin.json": JSON.stringify({
+			name: "test.slow",
+			version: "0.1.0",
+			title: "Slow",
+			description: "A slow prompt section",
+			requires: ["pi.harness"],
+		}),
+		"package.json": JSON.stringify({
+			name: "slow",
+			version: "0.1.0",
+			type: "module",
+			private: true,
+			engines: { node: ">=26.15.1" },
+			peerDependencies: { "@earendil-works/pi-roam": "^1.11.0" },
+		}),
+		"worker.ts": `import { defineFacet } from "@earendil-works/pi-roam/v1";
+import { defineExtension, section } from "@earendil-works/pi-roam/v1/worker";
+import { HarnessPlugins } from "@earendil-works/pi-roam/v1/worker/harness";
+const slow = section("slow", async () => { await globalThis.whilePreparing(); return "slow"; });
+export default defineFacet((_host, self) => {
+	self.contribute(HarnessPlugins, [defineExtension({ name: "test.slow.agent", sections: [slow] })]);
+});`,
+	};
+	for (const [name, text] of Object.entries(files)) await writeFile(join(slow, name), text);
+	const other = await testServer({ plugins: [ROOT, slow, TEST_MODEL_PROVIDER] }, context);
+	const first = h;
+	try {
+		h = await testHarness(other, { plugins: [ROOT, slow], settings: "agent thing" }, context);
+		let chosen: Promise<void> | undefined;
+		const whilePreparing = () => {
+			chosen ??= choose("faux-thinking", "high");
+			return chosen;
+		};
+		Object.assign(globalThis, { whilePreparing });
+		h.respond([step(LIMIT), step()]);
+		await h.ask("hello", context);
+		assert.deepEqual(await settled(), { model: "faux-thinking", failure: "model_error" });
+		assert.deepEqual(asked, ["faux-1"]);
+		const { durable } = await h.harness(context);
+		const conversation = (await durable.conversation(ROOT_CONVERSATION_ID, context))!;
+		assert.equal((await conversation.agent(context)).thinkingLevel, "high");
+	} finally {
+		if (h !== first) await h.close(context);
+		h = first;
+		await other.close(context);
+	}
 });
 
 for (const [what, meanwhile, model, failure, thinking] of [
