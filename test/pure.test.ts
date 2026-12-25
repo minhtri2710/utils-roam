@@ -92,6 +92,15 @@ it("collapses carriage returns", () => {
 	assert.equal(collapseCarriageReturns("a\r\r\nb\rc"), "a\nc");
 });
 
+it("keeps a line that ends in a carriage return and a terminal code", () => {
+	const all = Buffer.from(Array.from({ length: 100 }, (_, i) => `\x1b[32mtest ${i + 1}\r\x1b[0m\n`).join(""));
+	const shown = headTailView(all, all, all.length, 100, "/tmp/f", 30, 6000).split("\n");
+	assert.equal(shown[0], "test 1");
+	assert.equal(shown.at(-2), "test 100");
+	const whole = Buffer.from("10%\r\x1b[K100%\r\x1b[0m\n");
+	assert.equal(headTailView(whole, whole, whole.length, 1, "/tmp/f", 30, 6000), "100%\n");
+});
+
 it("shows a third of the head and two thirds of the tail", () => {
 	const all = Buffer.from(Array.from({ length: 100 }, (_, i) => `line ${i + 1}\n`).join(""));
 	const lines = headTailView(all.subarray(0, 104), all.subarray(-201), all.length, 100, "/tmp/f", 30, 300).split("\n");

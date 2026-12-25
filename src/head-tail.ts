@@ -1,4 +1,6 @@
-// The text rules of pi-utils' tool-output.ts, unchanged but for the size format.
+// The text rules of pi-utils' tool-output.ts, unchanged but for the size format and the terminal codes taken out.
+import { stripVTControlCharacters } from "node:util";
+
 const formatSize = (bytes: number) => (bytes < 1024 ? `${bytes}B` : `${(bytes / 1024).toFixed(1)}KB`);
 
 /** Keeps each line's text after its last carriage return, so progress-bar frames leave only their final state; a CR before a line feed only ends the line. */
@@ -13,6 +15,9 @@ export function collapseCarriageReturns(text: string): string {
 		.join("\n");
 }
 
+/** A part of the raw output file as shown. A code after a line's last carriage return is no text: it goes first. */
+const shownText = (part: Buffer) => collapseCarriageReturns(stripVTControlCharacters(part.toString("utf8")));
+
 const countLineFeeds = (bytes: Buffer) => {
 	let count = 0;
 	for (let i = bytes.indexOf(10); i !== -1; i = bytes.indexOf(10, i + 1)) count++;
@@ -24,7 +29,7 @@ const countLineFeeds = (bytes: Buffer) => {
  * budget, cut on line boundaries, around a marker that names the omitted lines and the full-output file. `head` is the file's first bytes
  * and `tail` its last bytes, the head at least its share of maxBytes and the tail one byte more, to see whether its window starts a line
  * (or each the whole file); they may overlap. Only a line longer than its share is
- * cut inside, at a character boundary. Carriage returns are collapsed in both parts.
+ * cut inside, at a character boundary. Terminal codes are taken out and carriage returns collapsed in both parts.
  */
 export function headTailView(
 	head: Buffer,
@@ -71,7 +76,7 @@ export function headTailView(
 	const headPart = head.subarray(0, headEnd),
 		tailPart = tail.subarray(tailAt - tailOffset);
 	const omittedBytes = tailAt - headEnd;
-	if (omittedBytes <= 0) return collapseCarriageReturns(headPart.toString("utf8") + tailPart.toString("utf8"));
+	if (omittedBytes <= 0) return shownText(Buffer.concat([headPart, tailPart]));
 	const from = countLineFeeds(headPart) + 1;
 	const tailFirst =
 		totalLines - countLineFeeds(tailPart) - (tailPart.length && tailPart[tailPart.length - 1] !== 10 ? 1 : 0) + 1;
@@ -81,9 +86,7 @@ export function headTailView(
 	const marker = `${headEnd > 0 && head[headEnd - 1] !== 10 ? "\n" : ""}[... ${count} line${count === 1 ? "" : "s"} omitted (${
 		where
 	}, ${formatSize(omittedBytes)}). Full output, ${totalLines} lines: ${path}. Search it with rg -n 'PATTERN' ${path}, or print a range with sed -n '${from},${Math.min(to, from + 99)}p' ${path} ...]\n`;
-	return (
-		collapseCarriageReturns(headPart.toString("utf8")) + marker + collapseCarriageReturns(tailPart.toString("utf8"))
-	);
+	return shownText(headPart) + marker + shownText(tailPart);
 }
 
 export const EDIT_DIFF_MAX_CHARS = 3000;

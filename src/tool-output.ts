@@ -1,5 +1,4 @@
 // What the model and scripts get of a read, a bash command and an edit.
-import { stripVTControlCharacters } from "node:util";
 import type { Context } from "@earendil-works/pi-roam/v1";
 import {
 	type ConversationId,
@@ -73,7 +72,7 @@ async function headAndTail(
 		const lines = newlines + (tail.at(-1) === 10 ? 0 : 1);
 		const shown = headTailView(await read(0, headBytes), tail, size, lines, path, maxLines, maxBytes);
 		// The file is raw; Durable takes these out of the output it shows.
-		return stripVTControlCharacters(shown).replace(/[^\P{Cc}\t\n]/gu, "");
+		return shown.replace(/[^\P{Cc}\t\n]/gu, "");
 	} finally {
 		await file.close(context);
 	}
