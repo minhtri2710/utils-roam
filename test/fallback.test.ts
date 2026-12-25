@@ -5,8 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { BACKGROUND_CONTEXT as context, withTicks } from "@earendil-works/pi-roam/v1";
+import { constant, BACKGROUND_CONTEXT as context, withTicks } from "@earendil-works/pi-roam/v1";
 import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
+import type { ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import {
 	TEST_MODEL_PROVIDER,
 	type TestHarness,
@@ -14,7 +15,15 @@ import {
 	testHarness,
 	testServer,
 } from "@earendil-works/pi-roam/v1/testing";
-import { fauxAssistantMessage, LiveDoc, ROOT_CONVERSATION_ID } from "@earendil-works/pi-roam/v1/worker";
+import {
+	fauxAssistantMessage,
+	LiveDoc,
+	ROOT_CONVERSATION_ID,
+	type RunEnd,
+	withChordHost,
+} from "@earendil-works/pi-roam/v1/worker";
+import { parseConfig } from "../src/config.ts";
+import { fallBack } from "../src/model-fallback.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const LEVELS = { easy: [{ model: "faux/faux-1" }, { model: "elsewhere/faux-thinking" }] };
@@ -149,3 +158,41 @@ it("leaves a model someone chose while the failing request ran, and does not tak
 	assert.deepEqual(await settled(), { model: "faux-thinking", failure: "model_error" });
 	assert.deepEqual(asked, ["faux-1"]);
 });
+
+for (const [what, meanwhile, model, failure, thinking] of [
+	["chose a model", () => choose("faux-thinking", "high"), "faux-thinking", "model_error", "high"],
+	["went on", () => h.ask("again", context), "faux-1", undefined, "off"],
+] as const)
+	it(`leaves the session alone when someone ${what} while it looked for the next model`, async () => {
+		await settings({ levels: LEVELS, modelFallback: { enabled: false } });
+		h.respond([step(LIMIT), step()]);
+		await h.ask("hello", context);
+		await settled();
+		const open = await h.harness(context);
+		const { taskId } = (await open.durable.snapshot(LiveDoc, ROOT_CONVERSATION_ID, context))!.runFailure!;
+		const conversation = (await open.durable.conversation(ROOT_CONVERSATION_ID, context))!;
+		const agent = await conversation.agent(context);
+		const provider = agent.model!.provider as ProviderId;
+		const set = { provider, model: "faux-thinking" };
+		const applied = {
+			known: true,
+			conversations: new Map([[conversationKey(ROOT_CONVERSATION_ID), { model: set }]]),
+		};
+		await fallBack(
+			{
+				config: () => parseConfig(JSON.stringify({ levels: LEVELS })),
+				harness: () => open,
+				settings: constant(applied as never),
+				offers: async () => {
+					await meanwhile();
+					return [{ provider, type: "faux", has: () => true }];
+				},
+			},
+			ROOT_CONVERSATION_ID,
+			agent.model,
+			{ kind: "unanswered", reason: "model_error", detail: LIMIT, taskId } as RunEnd,
+			withChordHost(h.host, context),
+		);
+		assert.deepEqual(await settled(), { model, failure });
+		assert.equal((await conversation.agent(context)).thinkingLevel, thinking);
+	});

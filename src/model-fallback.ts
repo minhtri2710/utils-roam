@@ -83,6 +83,12 @@ export async function fallBack(
 	const next = nextModel(presets, await sources.offers(context), failed, (key) => cooling.has(key));
 	const configure = open.objects && withTicks(open.objects.agent, "configure");
 	if (next === undefined || configure === undefined) return;
+	// Someone went on or chose a model while the offers were read: theirs stays.
+	const live = await durable.snapshot(LiveDoc, id, context);
+	if (live?.run !== undefined || live?.runFailure?.taskId !== end.taskId) return;
+	const { model: chosen, thinkingLevel } = await conversation.agent(context);
+	if (chosen?.provider !== failed.provider || chosen.modelId !== failed.model || thinkingLevel !== agent.thinkingLevel)
+		return;
 
 	const key = conversationKey(id);
 	const model = { provider: next.provider, model: next.model, thinking: next.thinking ?? agent.thinkingLevel };

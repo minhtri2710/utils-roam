@@ -8,6 +8,7 @@
 - Idle compaction still runs after a run that ended while an earlier idle compaction was working.
 - No idle compaction is planned any more once the plugin closes.
 - Model fallback leaves a model you choose while the failing request runs, and no longer takes it for the failed one.
+- Model fallback leaves the session alone when you go on or choose a model while it looks for the next one.
 
 ## [0.1.0]
 
