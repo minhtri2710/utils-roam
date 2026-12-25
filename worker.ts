@@ -3,6 +3,7 @@ import { type Context, contribute, defineFacet, reportError, until, withTicks } 
 import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { ModelProvider, SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import {
+	type Agent,
 	type ConversationId,
 	chord,
 	defineExtension,
@@ -78,6 +79,9 @@ export default defineFacet((host) => {
 			return at && open.value?.env(at, context);
 		};
 
+		/** The model each conversation's latest request asked: the one a failed run failed on. */
+		const asked = new Map<ConversationId, Agent["model"]>();
+
 		const idle = new IdleCompaction(
 			config,
 			harness,
@@ -104,13 +108,17 @@ export default defineFacet((host) => {
 						return found && api.models.getModel(found.provider, found.model);
 					}),
 					hook(GenerationTask, {
-						beforeRequest: (_request, api) => {
+						beforeRequest: async (_request, api, context) => {
 							idle.cancel(api.conversationId);
+							asked.set(api.conversationId, (await api.agent(context)).model);
 							return undefined;
 						},
 						onRunEnd: async (end, api, context) => {
+							const id = api.conversationId;
+							const failed = asked.get(id);
+							asked.delete(id);
 							await idle.ended(end, api, context);
-							await fallBack({ config, harness, settings, offers }, api.conversationId, end, context);
+							await fallBack({ config, harness, settings, offers }, id, failed, end, context);
 						},
 					}),
 				],

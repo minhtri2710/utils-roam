@@ -4,6 +4,7 @@ import { type Context, reportError, until, withAbortSignal, withTicks } from "@e
 import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import type { ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import {
+	type Agent,
 	type AssistantMessage,
 	type ConversationId,
 	chord,
@@ -49,9 +50,11 @@ export type FallbackSources = {
 	readonly offers: (context: Context) => Promise<readonly Offer[]>;
 };
 
+/** `asked` is the model the run's last request asked; the conversation's own may be another by now. */
 export async function fallBack(
 	sources: FallbackSources,
 	id: ConversationId,
+	asked: Agent["model"],
 	end: RunEnd,
 	base: Context,
 ): Promise<void> {
@@ -66,6 +69,8 @@ export async function fallBack(
 	const conversation = await durable.conversation(id, context);
 	const agent = await conversation?.agent(context);
 	if (conversation === undefined || agent?.model === undefined) return;
+	// Someone chose another model while the request ran: that one did not fail, and it is their choice.
+	if (asked && (asked.provider !== agent.model.provider || asked.modelId !== agent.model.modelId)) return;
 	const failed = { provider: agent.model.provider, model: agent.model.modelId } as Choice;
 
 	const now = Date.now();

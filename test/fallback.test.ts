@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, withTicks } from "@earendil-works/pi-roam/v1";
+import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
 	TEST_MODEL_PROVIDER,
 	type TestHarness,
@@ -114,5 +115,37 @@ it("never switches after a stop", async () => {
 	await (await durable.conversation(ROOT_CONVERSATION_ID, context))!.abort(context);
 	await asking;
 	assert.deepEqual(await settled(), { model: "faux-1", failure: "aborted" });
+	assert.deepEqual(asked, ["faux-1"]);
+});
+
+/** Chooses a model as a person does in the session's settings, and waits until the conversation runs on it. */
+async function choose(model: string, thinking: "off" | "high") {
+	const open = await h.harness(context);
+	const conversation = (await open.durable.conversation(ROOT_CONVERSATION_ID, context))!;
+	const { provider } = (await conversation.agent(context)).model!;
+	const configure = withTicks(open.objects!.agent, "configure")!;
+	const chosen = { provider, model, thinking } as never;
+	await h.host.root(
+		(ctx) => configure.setModel({ conversation: conversationKey(ROOT_CONVERSATION_ID), model: chosen }, ctx),
+		context,
+	);
+	for (;;) {
+		const agent = await conversation.agent(context);
+		if (agent.model?.modelId === model && agent.thinkingLevel === thinking) return;
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	}
+}
+
+it("leaves a model someone chose while the failing request ran, and does not take it for the failed one", async () => {
+	h.respond([
+		async () => {
+			asked.push("faux-1");
+			await choose("faux-thinking", "high");
+			return fauxAssistantMessage("", { stopReason: "error", errorMessage: LIMIT });
+		},
+		step(),
+	]);
+	await h.ask("hello", context);
+	assert.deepEqual(await settled(), { model: "faux-thinking", failure: "model_error" });
 	assert.deepEqual(asked, ["faux-1"]);
 });
