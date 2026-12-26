@@ -22,6 +22,7 @@ import {
 	type RunEnd,
 	withChordHost,
 } from "@earendil-works/pi-roam/v1/worker";
+import { type LEVELS as LEVEL_NAMES, Levels } from "../contract.worker.ts";
 import { parseConfig } from "../src/config.ts";
 import { fallBack } from "../src/model-fallback.ts";
 
@@ -72,6 +73,24 @@ async function settled() {
 	const agent = await (await durable.conversation(ROOT_CONVERSATION_ID, context))!.agent(context);
 	return { model: agent.model?.modelId, failure: (await live())?.runFailure?.reason };
 }
+
+it("tells other plugins a level's model as the settings are now", async () => {
+	const pick = (level: (typeof LEVEL_NAMES)[number]) =>
+		h.host.root(async (ctx) => {
+			const answer = await (await ctx.get(Levels, {})).pick({ level, thinking: "low" }, ctx);
+			return answer && [answer.model, answer.thinking];
+		}, context);
+	await h.harness(context);
+	assert.deepEqual(await pick("easy"), ["faux-1", "low"]);
+	assert.equal(await pick("hard"), null);
+	await settings({ levels: { ...LEVELS, hard: [{ model: "faux/faux-thinking", thinking: "high" }] } });
+	assert.deepEqual(await pick("hard"), ["faux-thinking", "high"]);
+
+	h.respond([step(LIMIT), step()]);
+	await h.ask("hello", context);
+	await settled();
+	assert.deepEqual(await pick("easy"), ["faux-thinking", "low"], "the failed model cools down");
+});
 
 it("goes on once on the level's next model, and stays there", async () => {
 	h.respond([step(LIMIT), step(), step()]);

@@ -78,13 +78,14 @@ it("keeps a long output within the byte limit too", async () => {
 	assert.doesNotMatch(text, /Output truncated/);
 });
 
-it("shows no terminal codes of the output file, and gives a script the tail as it was", async () => {
+it("shows no terminal codes of the output file, and gives a script all of it", async () => {
 	const command = "printf '\\033[31mred\\033[0m\\n'; seq 1 5000";
 	const { text } = await call("bash", { command });
 	assert.ok(text.startsWith("red\n1\n"), JSON.stringify(text.slice(0, 40)));
-	const code = `const r = await tools.bash(${JSON.stringify({ command })}); return [r.truncated, r.output.split("\\n")[0]]`;
+	const code = `const r = await tools.bash(${JSON.stringify({ command })}); return [r.truncated, r.output]`;
 	const script = (await call("codemode", { code })).text;
-	assert.match(script, /true,\s*"30\d\d"/);
+	const all = `red\n${Array.from({ length: 5000 }, (_, i) => `${i + 1}\n`).join("")}`;
+	assert.deepEqual(JSON.parse(script.slice(script.indexOf("["))), [false, all]);
 });
 
 it("adds the diff to an edit", async () => {

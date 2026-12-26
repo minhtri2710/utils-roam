@@ -35,6 +35,8 @@ The plugin reads the Pi CLI's `pi-utils.json`, in `PI_CODING_AGENT_DIR` or else 
 }
 ```
 
+The levels also serve other plugins: Swarm, Orchestrator and Teamwork can name a level (`easy`, `medium` or `hard`) instead of a model. They get the level's first model that the session may use, the active preset first, then the others. A model that failed is passed over until its 30 minutes are up, unless all of them failed. `modelFallback` need not be on for this.
+
 Without `presets`, an older top-level `levels` is used as the only preset.
 
 A model is written `provider/id`, as in the Pi CLI. It is matched to a model provider of that type in the session. If there is none, the only provider offering that model id is used. With several, the model is skipped.
@@ -51,6 +53,7 @@ A model is written `provider/id`, as in the Pi CLI. It is matched to a model pro
 - No autocomplete: Pi Roam's composer gives plugins no way to read the draft or show ghost text.
 - No changed description of the `read` tool.
 - No note in the conversation when the model is switched (the session's model setting changes).
+- A level gives its first usable model. It does not spread work by how busy a model is, and `max` is ignored.
 - Rules that are not true in Pi Roam were changed or left out.
 
 ## Development

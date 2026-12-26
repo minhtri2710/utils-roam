@@ -21,21 +21,35 @@ export function resolveModel(spec: string, offers: readonly Offer[]): Choice | u
 
 export const choiceKey = ({ provider, model }: Choice): string => `${provider}/${model}`;
 
+type Offered = Choice & Pick<LevelEntry, "thinking">;
+
+/** A level's models the session holds, in order. */
+const offered = (level: readonly LevelEntry[], offers: readonly Offer[]): Offered[] =>
+	level.flatMap(({ model, thinking }) => {
+		const choice = resolveModel(model, offers);
+		return choice === undefined ? [] : [{ ...choice, ...(thinking !== undefined && { thinking }) }];
+	});
+
+/** Level number `level`'s model: the first, preset by preset, not cooling at `now`; when all are, the soonest back. */
+export function levelModel(
+	presets: Config["presets"],
+	offers: readonly Offer[],
+	level: number,
+	coolUntil: Readonly<Record<string, number>>,
+	now: number,
+): Offered | undefined {
+	const wait = (choice: Choice) => Math.max(0, (coolUntil[choiceKey(choice)] ?? 0) - now);
+	return presets.flatMap((levels) => offered(levels[level] ?? [], offers)).toSorted((a, b) => wait(a) - wait(b))[0];
+}
+
 /** The next model after `failed`: from the levels that list it, preset by preset, one that is not `cooling`. */
 export function nextModel(
 	presets: Config["presets"],
 	offers: readonly Offer[],
 	failed: Choice,
 	cooling: (key: string) => boolean,
-): (Choice & Pick<LevelEntry, "thinking">) | undefined {
-	const resolved = presets.map((levels) =>
-		levels.map((level) =>
-			level.flatMap(({ model, thinking }) => {
-				const choice = resolveModel(model, offers);
-				return choice === undefined ? [] : [{ ...choice, ...(thinking !== undefined && { thinking }) }];
-			}),
-		),
-	);
+): Offered | undefined {
+	const resolved = presets.map((levels) => levels.map((level) => offered(level, offers)));
 	const lists = (level: readonly Choice[] | undefined) =>
 		level?.some((choice) => choiceKey(choice) === choiceKey(failed)) === true;
 	const own = [0, 1, 2].filter((level) => resolved.some((levels) => lists(levels[level])));

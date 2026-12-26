@@ -22,7 +22,7 @@ const COOLDOWN_MS = 30 * 60_000;
 const SWITCH_MS = 30_000;
 
 /** The models that failed in this session, each with when it may be picked again. */
-const Cooldowns = defineDoc<{ until: Record<string, number> }>({
+export const Cooldowns = defineDoc<{ until: Record<string, number> }>({
 	kind: utilsPlugin.id("cooldowns"),
 	version: 1,
 	scope: "session",

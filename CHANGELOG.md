@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Swarm, Orchestrator and Teamwork can name a level and get its model from here (`contract.worker.ts`).
+
 ### Fixed
 
 - A cut bash output keeps lines that end in a carriage return followed by a terminal code or a control character.

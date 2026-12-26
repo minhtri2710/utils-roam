@@ -6,7 +6,7 @@ import { extractSummary, serialize } from "../src/compact.ts";
 import { configFile, parseConfig, readConfig } from "../src/config.ts";
 import { collapseCarriageReturns, headTailView, withEditDiff } from "../src/head-tail.ts";
 import { isTransient } from "../src/model-fallback.ts";
-import { nextModel, type Offer, resolveModel } from "../src/models.ts";
+import { levelModel, nextModel, type Offer, resolveModel } from "../src/models.ts";
 
 const offer = (provider: string, type: string, ...models: string[]): Offer => ({
 	provider: provider as ProviderId,
@@ -78,6 +78,22 @@ it("picks the next model from the failed one's levels, the active preset first, 
 		nextModel(presets, offers, { ...failed, model: "z" as never }, () => false),
 		undefined,
 	);
+});
+
+it("picks a level's first model this session has, the active preset first, cooling ones last", () => {
+	const offers = [offer("p", "x", "a", "b", "c")];
+	const presets = [
+		[[{ model: "x/none" }, { model: "x/a" }, { model: "x/b" }], [], []],
+		[[{ model: "x/c", thinking: "low" as const }], [], [{ model: "x/none" }]],
+	];
+	const easy = (cooling: Record<string, number> = {}) => levelModel(presets, offers, 0, cooling, 100);
+	assert.deepEqual(easy(), { provider: "p", model: "a" });
+	assert.equal(easy({ "p/a": 200 })?.model, "b");
+	assert.equal(easy({ "p/a": 90 })?.model, "a");
+	assert.deepEqual(easy({ "p/a": 200, "p/b": 300 }), { provider: "p", model: "c", thinking: "low" });
+	assert.equal(easy({ "p/a": 300, "p/b": 200, "p/c": 400 })?.model, "b");
+	assert.equal(levelModel(presets, offers, 1, {}, 100), undefined);
+	assert.equal(levelModel(presets, offers, 2, {}, 100), undefined);
 });
 
 it("tells passing model errors from refused requests", () => {

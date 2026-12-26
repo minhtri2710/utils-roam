@@ -20,6 +20,9 @@
 		"@types/node": "22.19.19",
 		"typescript": "7.1.1-rc"
 	},
+	"exports": {
+		"./contract.worker.ts": "./contract.worker.ts"
+	},
 	"scripts": {
 		"format": "biome check --write .",
 		"check": "tsc -p . && biome check --error-on-warnings . && pi-roam plugin check .",

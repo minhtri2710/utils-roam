@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { THINKING_LEVELS } from "@earendil-works/pi-roam/v1/harness";
+import { LEVELS } from "../contract.worker.ts";
 
 type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 /** One model of a level: `model` is the Pi CLI's `provider/id`. */
@@ -21,8 +22,6 @@ export type Config = {
 	/** The presets' levels in the order they are tried: the active preset's first. */
 	readonly presets: readonly (readonly (readonly LevelEntry[])[])[];
 };
-
-const LEVELS = ["easy", "medium", "hard"];
 
 /** The config file: in `PI_CODING_AGENT_DIR`, else `~/.pi/agent`. */
 export function configFile(env: NodeJS.ProcessEnv = process.env): string {
