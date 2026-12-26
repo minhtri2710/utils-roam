@@ -61,18 +61,16 @@ export async function fallBack(
 	if (end.kind !== "unanswered" || end.reason !== "model_error" || !isTransient(end.detail ?? "")) return;
 	const { modelFallback, presets } = sources.config();
 	const open = sources.harness();
-	if (!modelFallback || presets.length === 0 || open === undefined) return;
+	if (presets.length === 0 || open === undefined) return;
 	const { durable } = open;
 	const context = withAbortSignal(AbortSignal.timeout(SWITCH_MS), base);
-	// A subagent's failure is already reported to the agent that waits for it.
-	if (!(await topLevel({ commit: durable.commit.bind(durable), conversationId: id }, context))) return;
 	const conversation = await durable.conversation(id, context);
 	const agent = await conversation?.agent(context);
-	if (conversation === undefined || agent?.model === undefined) return;
-	// Someone chose another model while the request ran: that one did not fail, and it is their choice.
-	if (asked && (asked.provider !== agent.model.provider || asked.modelId !== agent.model.modelId)) return;
-	const failed = { provider: agent.model.provider, model: agent.model.modelId } as Choice;
+	const failedModel = asked ?? agent?.model;
+	if (conversation === undefined || agent?.model === undefined || failedModel === undefined) return;
+	const failed = { provider: failedModel.provider, model: failedModel.modelId } as Choice;
 
+	// Also with fallback off and for a subagent: a level gives other plugins no model that just failed.
 	const now = Date.now();
 	const cooling = await durable.commit(async (tx) => {
 		const doc = await tx.doc(Cooldowns);
@@ -80,6 +78,11 @@ export async function fallBack(
 		doc.until = { ...Object.fromEntries(running), [choiceKey(failed)]: now + COOLDOWN_MS };
 		return new Set(Object.keys(doc.until));
 	}, context);
+	if (!modelFallback) return;
+	// A subagent's failure is already reported to the agent that waits for it.
+	if (!(await topLevel({ commit: durable.commit.bind(durable), conversationId: id }, context))) return;
+	// Someone chose another model while the request ran: that one did not fail, and it is their choice.
+	if (failed.provider !== agent.model.provider || failed.model !== agent.model.modelId) return;
 	const next = nextModel(presets, await sources.offers(context), failed, (key) => cooling.has(key));
 	const configure = open.objects && withTicks(open.objects.agent, "configure");
 	if (next === undefined || configure === undefined) return;

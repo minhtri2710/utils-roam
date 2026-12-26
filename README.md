@@ -35,7 +35,7 @@ The plugin reads the Pi CLI's `pi-utils.json`, in `PI_CODING_AGENT_DIR` or else 
 }
 ```
 
-The levels also serve other plugins: Swarm, Orchestrator and Teamwork can name a level (`easy`, `medium` or `hard`) instead of a model. They get the level's first model that the session may use, the active preset first, then the others. A model that failed is passed over until its 30 minutes are up, unless all of them failed. `modelFallback` need not be on for this.
+The levels also serve other plugins: Swarm, Orchestrator and Teamwork can name a level (`easy`, `medium` or `hard`) instead of a model. They get the level's first model that the session may use, the active preset first, then the others. A model that failed in the session on a limit or another passing error, also in a subagent, is passed over until its 30 minutes are up, unless all of them failed. This also holds with `modelFallback` off, which then switches no agent's model.
 
 Without `presets`, an older top-level `levels` is used as the only preset.
 
@@ -44,6 +44,7 @@ A model is written `provider/id`, as in the Pi CLI. It is matched to a model pro
 ## Limits
 
 - Fallback only starts from a model that is listed in a level. It changes the session's model, and it stays changed. A failed model is skipped for 30 minutes. Subagents do not fall back. A restart of the server just as a run fails can lose the switch; send the message again.
+- An agent with a shell can edit `pi-utils.json`, and with it the levels.
 - `compact.model` is used only while a conversation of the session runs on that model. Otherwise the session's own model writes the summary.
 - Idle compaction timers do not survive a restart. Most models' caches are shorter than the default 30 minutes, so nothing happens for them.
 - Pi Roam removes carriage returns from bash output before plugins see it. Progress bars are cleaned up only in output long enough to be cut.

@@ -5,10 +5,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { constant, BACKGROUND_CONTEXT as context, withTicks } from "@earendil-works/pi-roam/v1";
-import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
+import {
+	constant,
+	BACKGROUND_CONTEXT as context,
+	method,
+	nul,
+	obj,
+	oneOf,
+	plugin,
+	union,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import { conversationKey, ModelChoice, ThinkingLevel } from "@earendil-works/pi-roam/v1/harness";
 import type { ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import {
+	builtInPlugin,
 	TEST_MODEL_PROVIDER,
 	type TestHarness,
 	type TestServer,
@@ -17,12 +28,12 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import {
 	fauxAssistantMessage,
+	fauxToolCall,
 	LiveDoc,
 	ROOT_CONVERSATION_ID,
 	type RunEnd,
 	withChordHost,
 } from "@earendil-works/pi-roam/v1/worker";
-import { type LEVELS as LEVEL_NAMES, Levels } from "../contract.worker.ts";
 import { parseConfig } from "../src/config.ts";
 import { fallBack } from "../src/model-fallback.ts";
 
@@ -74,12 +85,55 @@ async function settled() {
 	return { model: agent.model?.modelId, failure: (await live())?.runFailure?.reason };
 }
 
+const Level = oneOf("easy", "medium", "hard");
+/** The contract as Swarm, Orchestrator and Teamwork have it, written out: they find Utils by this name and version. */
+const Levels = plugin("beowulf.utils").local("levels", {
+	version: 1,
+	params: {},
+	members: { pick: method(obj({ level: Level, thinking: ThinkingLevel }), union([ModelChoice, nul()])) },
+});
+const pick = (level: "easy" | "medium" | "hard") =>
+	h.host.root(async (ctx) => {
+		const answer = await (await ctx.get(Levels, {}, { readyTimeout: 2000 })).pick({ level, thinking: "low" }, ctx);
+		return answer && [answer.model, answer.thinking];
+	}, context);
+
+it("passes a failed model over for other plugins with fallback off, and switches nothing", async () => {
+	await settings({ levels: LEVELS, modelFallback: { enabled: false } });
+	h.respond([step(LIMIT), step()]);
+	await h.ask("hello", context);
+	assert.deepEqual(await settled(), { model: "faux-1", failure: "model_error" });
+	assert.deepEqual(asked, ["faux-1"]);
+	assert.deepEqual(await pick("easy"), ["faux-thinking", "low"]);
+});
+
+it("passes a subagent's failed model over for other plugins, and switches neither agent", async () => {
+	const first = h;
+	h = await testHarness(server, { plugins: [ROOT, builtInPlugin("subagents")], settings: "agent thing" }, context);
+	try {
+		const code = 'return await tools.pi__subagents__tools__spawn({ name: "ann", task: "ANN_TASK", wait: true })';
+		let spawned = false;
+		h.respond(
+			Array.from({ length: 8 }, () => (...request: Parameters<ReturnType<typeof step>>) => {
+				const { messages } = request[0] as { messages: readonly { role: string }[] };
+				if (JSON.stringify(messages.find(({ role }) => role === "user")).includes("ANN_TASK"))
+					return step(LIMIT)(...request);
+				if (spawned) return fauxAssistantMessage("ok");
+				spawned = true;
+				return fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" });
+			}) as never,
+		);
+		await h.ask("hello", context);
+		assert.deepEqual(await settled(), { model: "faux-1", failure: undefined });
+		assert.deepEqual(asked, ["faux-1"], "the subagent asked once");
+		assert.deepEqual(await pick("easy"), ["faux-thinking", "low"]);
+	} finally {
+		await h.close(context);
+		h = first;
+	}
+});
+
 it("tells other plugins a level's model as the settings are now", async () => {
-	const pick = (level: (typeof LEVEL_NAMES)[number]) =>
-		h.host.root(async (ctx) => {
-			const answer = await (await ctx.get(Levels, {})).pick({ level, thinking: "low" }, ctx);
-			return answer && [answer.model, answer.thinking];
-		}, context);
 	await h.harness(context);
 	assert.deepEqual(await pick("easy"), ["faux-1", "low"]);
 	assert.equal(await pick("hard"), null);

@@ -4,7 +4,7 @@
 
 ### Added
 
-- Swarm, Orchestrator and Teamwork can name a level and get its model from here (`contract.worker.ts`).
+- Swarm, Orchestrator and Teamwork can name a level and get its model from here (`contract.worker.ts`). A model that just failed is passed over, also when it failed in a subagent or with model fallback off.
 
 ### Fixed
 
