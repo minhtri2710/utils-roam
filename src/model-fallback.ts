@@ -32,7 +32,7 @@ export const Cooldowns = defineDoc<{ until: Record<string, number> }>({
 
 /** Money ran out: another model could spend some nobody agreed to. 402 only as a status, in no number, amount, time or id. */
 const UNPAID =
-	/(?<![a-z0-9_.-]|\d,)402(?![a-z0-9_-]|[.,]\d|\s*(?:ms|s|sec|seconds?|bytes?|chars?|lines?|tokens?)\b)|credit\s+balance|insufficient\s+credits|insufficient[\s_-]*quota|spending\s+limit/i;
+	/(?<![a-z0-9_.-]|\d,)402(?![a-z0-9_-]|[.,]\d|\s*(?:ms|s|sec|seconds?|bytes?|chars?|lines?|tokens?)\b)|credit[\s_-]+balance|insufficient\s+credits|insufficient[\s_-]*quota|spend(?:ing)?[\s_-]+limit/i;
 const SWITCHABLE = /cool(?:ing)?.?down|quota|usage.?limit|(?<![a-z0-9])529(?![a-z0-9]|[_-][a-z0-9])/i;
 /** A spent quota or limit, which some providers send as a 400 or 403. */
 const SPENT =

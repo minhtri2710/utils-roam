@@ -206,6 +206,13 @@ it("never takes an error that says money ran out for a passing one, whatever els
 		"403 Quota exceeded: spending limit",
 		"503 overloaded\nspending limit",
 		"429 insufficient_quota",
+		"429 credit_balance_exhausted",
+		"429 organization_spend_limit_exceeded",
+		"429 project_spend_limit_exceeded",
+		"429 api_key_spend_limit_exceeded",
+		"429 Project spend limit reached",
+		"429 credit-balance, spend-limit",
+		"429 spending_limit",
 		"403 Forbidden: insufficient_quota",
 		"400 Insufficient quota",
 		'429 {"message":"You exceeded your current quota, please check your plan and billing details.","code":"insufficient_quota"}',
@@ -213,6 +220,7 @@ it("never takes an error that says money ran out for a passing one, whatever els
 		assert.ok(!isTransient(error), error);
 	for (const error of [
 		"429 rate limit",
+		"429 organization_usage_limit_exceeded",
 		"429 You exceeded your current quota, please check your plan and billing details.",
 		"429 Too Many Requests",
 		"usage limit reached",
