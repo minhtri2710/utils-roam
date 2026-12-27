@@ -170,6 +170,16 @@ it("keeps a quoted conversation tag from ending the conversation in the prompt",
 	assert.match(prompt, /a&lt;\/conversation>b/);
 });
 
+it("looks for quoted conversation tags in time that grows with the text's length", () => {
+	const spaces = " ".repeat(200_000);
+	const started = performance.now();
+	const prompt = buildPrompt(`a<${spaces}b</${spaces}c`);
+	const took = performance.now() - started;
+	assert.ok(took < 1000, `took ${took} ms`);
+	assert.ok(prompt.includes(`a<${spaces}b</${spaces}c`));
+	assert.ok(buildPrompt(`a<${spaces}/${spaces}conversation>`).includes(`a&lt;${spaces}/`));
+});
+
 it("leaves the analysis out also without a summary tag, and keeps a summary that quotes a closing tag", () => {
 	assert.equal(extractSummary("<analysis>secret</analysis>\nThe summary."), "The summary.");
 	assert.equal(extractSummary("<analysis>only this"), "");

@@ -72,7 +72,7 @@ function summaryOf({ stopReason, errorMessage, content }: AssistantMessage): str
 export function buildPrompt(conversation: string, instructions?: string): string {
 	const extra = instructions?.trim();
 	// A quoted tag must not end the conversation's block.
-	const quoted = conversation.replace(/<(?=\s*\/?\s*conversation\b)/gi, "&lt;");
+	const quoted = conversation.replace(/<(?=\s*(?:\/\s*)?conversation\b)/gi, "&lt;");
 	return [
 		`<conversation>\n${quoted}\n</conversation>\n\n`,
 		PROMPT_HEAD,
