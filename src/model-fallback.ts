@@ -30,9 +30,12 @@ export const Cooldowns = defineDoc<{ until: Record<string, number> }>({
 	checkpointWhen: () => true,
 });
 
-/** Money ran out: another model could spend some nobody agreed to. 402 only as a status, in no number, amount, time or id. */
+/** Status 402, in no number, amount, time or id. */
+const UNPAID_STATUS =
+	/(?<![a-z0-9_.-]|\d,)402(?![a-z0-9_-]|[.,]\d|\s*(?:ms|s|sec|seconds?|bytes?|chars?|lines?|tokens?)\b)/i;
+/** Money ran out, or more would cost some, in `plainText`: another model could spend some nobody agreed to. */
 const UNPAID =
-	/(?<![a-z0-9_.-]|\d,)402(?![a-z0-9_-]|[.,]\d|\s*(?:ms|s|sec|seconds?|bytes?|chars?|lines?|tokens?)\b)|credit[\s_-]+balance|insufficient\s+credits|insufficient[\s_-]*quota|spend(?:ing)?[\s_-]+limit/i;
+	/claude code billing:|usage ?credit|extra ?usage|out of credits|credit ?balance|insufficient ?(?:credits|quota)|spend(?:ing)? ?limit/;
 const SWITCHABLE = /cool(?:ing)?.?down|quota|usage.?limit|(?<![a-z0-9])529(?![a-z0-9]|[_-][a-z0-9])/i;
 /** A spent quota or limit, which some providers send as a 400 or 403. */
 const SPENT =
@@ -40,9 +43,19 @@ const SPENT =
 const PERMANENT =
 	/(?:\b(?:http(?:\/\d(?:\.\d)?)?|status(?:[\s_-]*code)?|error(?:[\s_-]*code)?|(?<!exit\s)code)["'\s:=]+|^\s*["']?)(?:400|401|403)(?![a-z0-9])(?!(?:\s*(?:ms|s|sec|seconds?|bytes?|chars?|lines?|tokens?)\b))|\b(?:400|401|403)\s+(?:bad[\s_-]*request|invalid[\s_-]*request(?:[\s_-]*error)?)|unauthori[sz]ed|forbidden|invalid.?api.?key|authentication/i;
 
+/** `error` in lower case with spaces, `_` and `-` as one space, without the rest of a path or model id; web addresses stay. */
+function plainText(error: string): string {
+	return error
+		.replace(/(?<![\w.~@/-])[\w.~@-]*\/[\w.~@/-]*/g, (path) =>
+			/^(?:\/\/|[\w-]+(?:\.[\w-]+)+\/)/.test(path) ? path : path.replace(/(?<=[a-z0-9])\/.*/i, " "),
+		)
+		.toLowerCase()
+		.replace(/[\s_-]+/g, " ");
+}
+
 /** Whether another model may go on after `error`: a passing failure, or a quota or limit; no refused request, and none for want of money. */
 export function isTransient(error: string): boolean {
-	if (UNPAID.test(error)) return false;
+	if (UNPAID_STATUS.test(error) || UNPAID.test(plainText(error))) return false;
 	return (
 		SPENT.test(error) ||
 		(!PERMANENT.test(error) &&

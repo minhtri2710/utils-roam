@@ -249,6 +249,40 @@ it("never takes an error that says money ran out for a passing one, whatever els
 		assert.ok(isTransient(error), error);
 });
 
+it("never takes an error about usage credits or extra usage for a passing one, with any status", () => {
+	for (const said of [
+		"Claude Code billing: this request was refused",
+		"You're out of usage credits. Run /usage-credits to continue",
+		"Fable 5 requires usage credits",
+		"usage credits are required",
+		"Extra usage is required for long context requests",
+		"usage limit reached. You're out of extra usage",
+		"usage_credits_required",
+		"usage-credit balance",
+		"extra_usage",
+		"EXTRA-USAGE",
+		"usage  credits",
+		"extra\nusage",
+		"org_out_of_credits",
+		"You've hit your usage limit · resets 3pm · /usage-credits to keep using Claude Code",
+		"You've_hit_your_usage_limit_·_/usage-credits_to_raise_it",
+		'{"model":"acme/some-model","type":"extra_usage_required"}',
+		"usage limit reached, see claude.ai/usage-credits",
+		"usage limit reached, see https://claude.ai/settings/extra-usage",
+	])
+		for (const error of [said, `429 ${said}`, `400 ${said}`, `503 overloaded\n${said}`, `quota exceeded: ${said}`])
+			assert.ok(!isTransient(error), error);
+	for (const error of [
+		"Claude Code API error: Claude usage limit reached. Your limit will reset at 3pm",
+		"429 You've reached your monthly usage limit",
+		"Incomplete Claude Code upstream response (status 429, capture incomplete, upstream said: rate limit)",
+		"429 token usage: credits are checked later",
+		"503 overloaded: model acme/extra-usage-7b",
+		"503 overloaded, see /Users/me/spend-limit/usage_credits.log",
+	])
+		assert.ok(isTransient(error), error);
+});
+
 it("stays on the failed model's level in the active preset, though another preset lists it higher", () => {
 	const offers = [offer("p", "x", "a", "c", "big")];
 	const presets = [
