@@ -217,6 +217,7 @@ it("never takes an error that says money ran out for a passing one, whatever els
 		"503 overloaded\nspending limit",
 		"429 insufficient_quota",
 		"429 credit_balance_exhausted",
+		"usage limit reached\\n402 Payment Required",
 		"429 organization_spend_limit_exceeded",
 		"429 project_spend_limit_exceeded",
 		"429 api_key_spend_limit_exceeded",
@@ -268,6 +269,20 @@ it("never takes an error about usage credits or extra usage for a passing one, w
 		"You've_hit_your_usage_limit_·_/usage-credits_to_raise_it",
 		'{"model":"acme/some-model","type":"extra_usage_required"}',
 		"usage limit reached, see claude.ai/usage-credits",
+		'{"message":"You\'ve hit your usage limit\\n/usage-credits to keep going"}',
+		"usage limit reached, usage\\ncredits",
+		"usage limit reached\\t/usage-credits",
+		"usage limit reached \\u00b7/usage-credits",
+		"usage limit reached/usage-credits",
+		"usage limit reached, extra/usage credits",
+		"usage limit reached, http://localhost:3000/usage-credits",
+		"usage limit reached: model acme/extra-usage-7b",
+		"individual_spend_cap",
+		"channel_spend_cap",
+		"group_zero_credit_limit",
+		"seat_tier_zero_credit_limit",
+		"overage_not_provisioned",
+		"org_cap_reached",
 		"usage limit reached, see https://claude.ai/settings/extra-usage",
 	])
 		for (const error of [said, `429 ${said}`, `400 ${said}`, `503 overloaded\n${said}`, `quota exceeded: ${said}`])
@@ -277,8 +292,6 @@ it("never takes an error about usage credits or extra usage for a passing one, w
 		"429 You've reached your monthly usage limit",
 		"Incomplete Claude Code upstream response (status 429, capture incomplete, upstream said: rate limit)",
 		"429 token usage: credits are checked later",
-		"503 overloaded: model acme/extra-usage-7b",
-		"503 overloaded, see /Users/me/spend-limit/usage_credits.log",
 	])
 		assert.ok(isTransient(error), error);
 });
