@@ -32,11 +32,11 @@ export const Cooldowns = defineDoc<{ until: Record<string, number> }>({
 
 /** Money ran out: another model could spend some nobody agreed to. 402 only as a status, in no number, amount, time or id. */
 const UNPAID =
-	/(?<![a-z0-9_.-]|\d,)402(?![a-z0-9_-]|[.,]\d|\s*(?:ms|s|sec|seconds?|bytes?|chars?|lines?|tokens?)\b)|credit\s+balance|insufficient\s+credits|spending\s+limit/i;
+	/(?<![a-z0-9_.-]|\d,)402(?![a-z0-9_-]|[.,]\d|\s*(?:ms|s|sec|seconds?|bytes?|chars?|lines?|tokens?)\b)|credit\s+balance|insufficient\s+credits|insufficient[\s_-]*quota|spending\s+limit/i;
 const SWITCHABLE = /cool(?:ing)?.?down|quota|usage.?limit|(?<![a-z0-9])529(?![a-z0-9]|[_-][a-z0-9])/i;
 /** A spent quota or limit, which some providers send as a 400 or 403. */
 const SPENT =
-	/insufficient.?quota|(?:quota|usage.?limits?)\s+(?:(?:has|have|is|was)\s+(?:been\s+)?)?(?:exceeded|reached)|(?:exceeded|reached)\b.{0,40}\b(?:quota|usage.?limits?)/i;
+	/(?:quota|usage.?limits?)\s+(?:(?:has|have|is|was)\s+(?:been\s+)?)?(?:exceeded|reached)|(?:exceeded|reached)\b[^.,;:]{0,40}\b(?:quota|usage.?limits?)/i;
 const PERMANENT =
 	/(?:\b(?:http(?:\/\d(?:\.\d)?)?|status(?:[\s_-]*code)?|error(?:[\s_-]*code)?|(?<!exit\s)code)["'\s:=]+|^\s*["']?)(?:400|401|403)(?![a-z0-9])(?!(?:\s*(?:ms|s|sec|seconds?|bytes?|chars?|lines?|tokens?)\b))|\b(?:400|401|403)\s+(?:bad[\s_-]*request|invalid[\s_-]*request(?:[\s_-]*error)?)|unauthori[sz]ed|forbidden|invalid.?api.?key|authentication/i;
 

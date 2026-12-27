@@ -8,7 +8,7 @@
 
 ### Changed
 
-- Model fallback no longer starts on an error that says money ran out (status 402, "credit balance", "insufficient credits" or "spending limit"), whatever else the error says.
+- Model fallback no longer starts on an error that says money ran out (status 402, "credit balance", "insufficient credits", "insufficient_quota" or "spending limit"), whatever else the error says.
 - Idle compaction no longer runs while automatic compaction is off in the session's settings, such as `compaction.enabled: false` that Pi CLI config takes over. Compacting by hand still works.
 
 ### Fixed

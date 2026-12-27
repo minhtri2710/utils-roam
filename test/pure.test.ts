@@ -179,9 +179,17 @@ it("leaves the analysis out also without a summary tag, and keeps a summary that
 });
 
 it("takes a spent quota for a limit whatever its status, and no 529 out of an id", () => {
-	for (const error of ["403 Quota exceeded", "HTTP 403: usage limit reached", "403 Forbidden: insufficient_quota"])
-		assert.ok(isTransient(error), error);
+	for (const error of ["403 Quota exceeded", "HTTP 403: usage limit reached"]) assert.ok(isTransient(error), error);
 	for (const error of ["invalid request req_529_abc", "took 529ms", "403 quota project not set"])
+		assert.ok(!isTransient(error), error);
+});
+
+it("takes a refused request that only mentions a quota for no limit", () => {
+	for (const error of [
+		"403 not allowed to change quota limits",
+		"400 invalid request: unknown field quota",
+		"400 maximum length exceeded; usage limits are in the documentation",
+	])
 		assert.ok(!isTransient(error), error);
 });
 
@@ -197,10 +205,15 @@ it("never takes an error that says money ran out for a passing one, whatever els
 		"You have reached your Spending Limit. Please try your request again",
 		"403 Quota exceeded: spending limit",
 		"503 overloaded\nspending limit",
+		"429 insufficient_quota",
+		"403 Forbidden: insufficient_quota",
+		"400 Insufficient quota",
+		'429 {"message":"You exceeded your current quota, please check your plan and billing details.","code":"insufficient_quota"}',
 	])
 		assert.ok(!isTransient(error), error);
 	for (const error of [
 		"429 rate limit",
+		"429 You exceeded your current quota, please check your plan and billing details.",
 		"429 Too Many Requests",
 		"usage limit reached",
 		"quota exceeded",
