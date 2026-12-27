@@ -2,7 +2,9 @@
 // up for them; a restart drops them.
 import { BACKGROUND_CONTEXT, type Context, reportError } from "@earendil-works/pi-roam/v1";
 import {
+	type Agent,
 	AssistantEntry,
+	type CompactionSettings,
 	type ConversationId,
 	getCacheWarmingDelayMs,
 	getPromptCacheTtlMs,
@@ -20,6 +22,7 @@ export class IdleCompaction {
 	readonly #harness: () => OpenHarness | undefined;
 	readonly #retention: (provider: string) => SimpleStreamOptions["cacheRetention"];
 	readonly #busy: (timers: number) => void;
+	readonly #policy: () => CompactionSettings | undefined;
 	#closed = false;
 
 	constructor(
@@ -27,11 +30,13 @@ export class IdleCompaction {
 		harness: () => OpenHarness | undefined,
 		retention: (provider: string) => SimpleStreamOptions["cacheRetention"],
 		busy: (timers: number) => void,
+		policy: () => CompactionSettings | undefined,
 	) {
 		this.#config = config;
 		this.#harness = harness;
 		this.#retention = retention;
 		this.#busy = busy;
+		this.#policy = policy;
 	}
 
 	cancel(id: ConversationId): void {
@@ -84,9 +89,23 @@ export class IdleCompaction {
 		const live = await durable.snapshot(LiveDoc, id, BACKGROUND_CONTEXT);
 		if (live?.run !== undefined || live?.compactions !== undefined) return;
 		const conversation = await durable.conversation(id, BACKGROUND_CONTEXT);
+		const agent = await conversation?.agent(BACKGROUND_CONTEXT);
+		if (agent === undefined || !compacts(agent, this.#policy())) return;
 		const task = await conversation?.compact(undefined, BACKGROUND_CONTEXT);
 		if (task === undefined) return;
 		const { outcome } = (await durable.waitForTask(task, BACKGROUND_CONTEXT)).state;
 		if (outcome.status === "failed") throw new Error(outcome.error.message);
 	}
+}
+
+/** Whether `agent`'s conversation compacts by itself, by Durable's own order; `session` is the session's policy. */
+function compacts(
+	{ model, compaction: own }: Pick<Agent, "model" | "compaction">,
+	session?: CompactionSettings,
+): boolean {
+	const key = `${model?.provider}/${model?.modelId}`;
+	const chosen = own?.modelOverrides?.[key]?.enabled;
+	if (chosen !== undefined) return chosen;
+	if (own?.enabled === false) return false;
+	return session?.modelOverrides?.[key]?.enabled ?? own?.enabled ?? session?.enabled ?? true;
 }

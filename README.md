@@ -12,7 +12,7 @@ Small helpers for Pi Roam's agent, ported from the Pi CLI extension [pi-utils](h
 | Short rules for writing scripts are added to the prompt | `codemodeGuide` | off |
 | After a temporary model error or a usage limit, the session switches to the next model of the same level (the active preset first, then the others) and goes on | `modelFallback` | on |
 | Compaction uses a more detailed summary prompt | `compact` | off |
-| A large idle conversation is compacted shortly before its prompt cache expires | `idleCompact` | on |
+| A large idle conversation is compacted shortly before its prompt cache expires, unless automatic compaction is off in the session's settings | `idleCompact` | on |
 
 ## Settings
 
@@ -44,8 +44,10 @@ A model is written `provider/id`, as in the Pi CLI. It is matched to a model pro
 ## Limits
 
 - Fallback only starts from a model that is listed in a level. It changes the session's model, and it stays changed. A failed model is skipped for 30 minutes. Subagents do not fall back. A restart of the server just as a run fails can lose the switch; send the message again.
+- An error that says money ran out (status 402, "credit balance", "insufficient credits" or "spending limit") switches no model, on purpose: another model could spend money you did not agree to. This goes by the words of the error, so a provider that words it otherwise may still cause a switch.
 - An agent with a shell can edit `pi-utils.json`, and with it the levels.
 - `compact.model` is used only while a conversation of the session runs on that model. Otherwise the session's own model writes the summary.
+- A model you choose while a compaction runs is lost if the session's worker restarts and that compaction then fails: fallback may switch to another. Choose it again.
 - Idle compaction timers do not survive a restart. Most models' caches are shorter than the default 30 minutes, so nothing happens for them.
 - Pi Roam removes carriage returns from bash output before plugins see it. Progress bars are cleaned up only in output long enough to be cut.
 

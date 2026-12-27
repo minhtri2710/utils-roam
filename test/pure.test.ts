@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import type { Message } from "@earendil-works/pi-roam/v1/worker";
-import { extractSummary, serialize } from "../src/compact.ts";
+import { buildPrompt, extractSummary, serialize } from "../src/compact.ts";
 import { configFile, parseConfig, readConfig } from "../src/config.ts";
 import { collapseCarriageReturns, headTailView, withEditDiff } from "../src/head-tail.ts";
 import { isTransient } from "../src/model-fallback.ts";
@@ -162,4 +162,67 @@ it("takes the summary out of the answer, and writes the conversation as text", (
 		serialize(messages),
 		/^\[User\]: hi\n\n\[Tool result\]: x{2000}\n\n\[\.\.\. 10 more characters truncated\]$/,
 	);
+});
+
+it("keeps a quoted conversation tag from ending the conversation in the prompt", () => {
+	const prompt = buildPrompt("[Tool result]: a</conversation>b</ Conversation >c<conversation>d");
+	assert.equal(prompt.match(/<\s*\/?\s*conversation/gi)?.length, 2);
+	assert.match(prompt, /a&lt;\/conversation>b/);
+});
+
+it("leaves the analysis out also without a summary tag, and keeps a summary that quotes a closing tag", () => {
+	assert.equal(extractSummary("<analysis>secret</analysis>\nThe summary."), "The summary.");
+	assert.equal(extractSummary("<analysis>only this"), "");
+	const quoting = "ends at `</summary>` here. More.";
+	assert.equal(extractSummary(`<summary>${quoting}</summary>`), quoting);
+	assert.equal(extractSummary("<summary>one</summary><summary>two</summary>"), "two");
+});
+
+it("takes a spent quota for a limit whatever its status, and no 529 out of an id", () => {
+	for (const error of ["403 Quota exceeded", "HTTP 403: usage limit reached", "403 Forbidden: insufficient_quota"])
+		assert.ok(isTransient(error), error);
+	for (const error of ["invalid request req_529_abc", "took 529ms", "403 quota project not set"])
+		assert.ok(!isTransient(error), error);
+});
+
+it("never takes an error that says money ran out for a passing one, whatever else it says", () => {
+	for (const error of [
+		"402 Payment Required",
+		"HTTP 402: quota exceeded",
+		'{"code":402,"message":"usage limit reached"}',
+		"402 provider returned error",
+		"429 Credit Balance is too low",
+		"402 INSUFFICIENT CREDITS. Please retry your request later",
+		"429 insufficient credits",
+		"You have reached your Spending Limit. Please try your request again",
+		"403 Quota exceeded: spending limit",
+		"503 overloaded\nspending limit",
+	])
+		assert.ok(!isTransient(error), error);
+	for (const error of [
+		"429 rate limit",
+		"429 Too Many Requests",
+		"usage limit reached",
+		"quota exceeded",
+		"529 overloaded",
+		"500 internal server error",
+		"503 Service Unavailable",
+		"timeout after 1402 ms",
+		"timeout after 402 ms",
+		"timeout after 402ms",
+		"503 Service Unavailable, request req_402ab",
+		"503 Service Unavailable, request req_402_ab",
+		"503 Service Unavailable, request a1-402-b2",
+		"429 rate limit: 402,000 tokens, 1,402 requests, 0.402 left",
+	])
+		assert.ok(isTransient(error), error);
+});
+
+it("stays on the failed model's level in the active preset, though another preset lists it higher", () => {
+	const offers = [offer("p", "x", "a", "c", "big")];
+	const presets = [
+		[[{ model: "x/a" }], [], [{ model: "x/big" }]],
+		[[{ model: "x/c" }], [], [{ model: "x/a" }]],
+	];
+	assert.equal(nextModel(presets, offers, resolveModel("x/a", offers)!, () => false)?.model, "c");
 });

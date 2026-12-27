@@ -25,6 +25,7 @@ import {
 } from "@earendil-works/pi-roam/v1/worker";
 import {
 	HarnessPlugins,
+	HarnessSettings,
 	type InterfaceHeld,
 	SessionHarness,
 	SessionSettings,
@@ -71,6 +72,7 @@ export default defineFacet((host) => {
 	contribute(host, utilsPlugin.id("worker"), (self) => {
 		const { session } = self.registry(WorkerRuntime).value;
 		const settings = self.registry(SessionSettings);
+		const run = self.registry(HarnessSettings);
 		const open = self.registry(SessionHarness);
 		const harness = () => (open.value?.closing === false ? open.value : undefined);
 		const timers = self.writable(0);
@@ -107,6 +109,7 @@ export default defineFacet((host) => {
 			harness,
 			(provider) => held.find(({ thing }) => thing === provider)?.ref.promptCache.value.retention,
 			(count) => timers.set(count),
+			() => run.value?.compaction,
 		);
 		self.open(
 			async () => idle,

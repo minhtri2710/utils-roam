@@ -42,7 +42,7 @@ export function levelModel(
 	return presets.flatMap((levels) => offered(levels[level] ?? [], offers)).toSorted((a, b) => wait(a) - wait(b))[0];
 }
 
-/** The next model after `failed`: from the levels that list it, preset by preset, one that is not `cooling`. */
+/** The next model after `failed`: from the levels the first preset listing it has it in, preset by preset, one not `cooling`. */
 export function nextModel(
 	presets: Config["presets"],
 	offers: readonly Offer[],
@@ -52,7 +52,8 @@ export function nextModel(
 	const resolved = presets.map((levels) => levels.map((level) => offered(level, offers)));
 	const lists = (level: readonly Choice[] | undefined) =>
 		level?.some((choice) => choiceKey(choice) === choiceKey(failed)) === true;
-	const own = [0, 1, 2].filter((level) => resolved.some((levels) => lists(levels[level])));
+	const listing = resolved.find((levels) => levels.some(lists));
+	const own = [0, 1, 2].filter((level) => lists(listing?.[level]));
 	return resolved
 		.flatMap((levels) => own.flatMap((level) => levels[level] ?? []))
 		.find((choice) => choiceKey(choice) !== choiceKey(failed) && !cooling(choiceKey(choice)));

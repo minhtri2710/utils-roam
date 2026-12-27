@@ -182,6 +182,23 @@ it("leaves a refused request, a model in no level and the setting off alone", as
 	}
 });
 
+it("ends the run with the provider's own error when money ran out, and switches nothing", async () => {
+	// The second is one Pi Roam itself asks again for, a few times.
+	for (const [error, most] of [
+		["402 quota exceeded", 1],
+		["429 spending limit reached", 4],
+	] as const) {
+		asked = [];
+		h.respond(Array.from({ length: most }, () => step(error)));
+		await h.ask("hello", context);
+		assert.deepEqual(await settled(), { model: "faux-1", failure: "model_error" });
+		assert.deepEqual(asked, Array(most).fill("faux-1"));
+		const { durable } = await h.harness(context);
+		const live = await durable.snapshot(LiveDoc, ROOT_CONVERSATION_ID, context);
+		assert.equal(live?.runFailure?.detail, error);
+	}
+});
+
 it("never switches after a stop", async () => {
 	const { durable } = await h.harness(context);
 	h.respond([

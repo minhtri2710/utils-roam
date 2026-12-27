@@ -19,6 +19,7 @@ it("arms no timer for a run whose end was still being read at the close", async 
 		() => ({ durable }) as unknown as OpenHarness,
 		() => undefined,
 		(count) => counts.push(count),
+		() => undefined,
 	);
 	const api = {
 		conversationId: 1 as ConversationId,

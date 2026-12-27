@@ -6,6 +6,11 @@
 
 - Swarm, Orchestrator and Teamwork can name a level and get its model from here (`contract.worker.ts`). A model that just failed is passed over, also when it failed in a subagent or with model fallback off.
 
+### Changed
+
+- Model fallback no longer starts on an error that says money ran out (status 402, "credit balance", "insufficient credits" or "spending limit"), whatever else the error says.
+- Idle compaction no longer runs while automatic compaction is off in the session's settings, such as `compaction.enabled: false` that Pi CLI config takes over. Compacting by hand still works.
+
 ### Fixed
 
 - A cut bash output keeps lines that end in a carriage return followed by a terminal code or a control character.
@@ -14,6 +19,9 @@
 - Model fallback leaves a model you choose while the failing request is prepared or runs, and no longer takes it for the failed one.
 - Model fallback leaves the session alone when you go on or choose a model while it looks for the next one.
 - Model fallback leaves a model you choose while a compaction runs that a message waits for, also when that compaction fails, and no longer takes it for the failed one.
+- Model fallback also starts on a spent quota or usage limit sent as a 400 or 403, and no longer on a request id with 529 in it.
+- Model fallback stays on the level the first preset lists the failed model in, also when another preset lists it higher.
+- The own compaction prompt keeps a quoted `</conversation>` from ending the conversation. The summary no longer keeps the analysis when the model wrote no summary tag, nor stops at a quoted `</summary>`.
 
 ## [0.1.0]
 

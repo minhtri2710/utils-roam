@@ -71,8 +71,10 @@ function summaryOf({ stopReason, errorMessage, content }: AssistantMessage): str
 
 export function buildPrompt(conversation: string, instructions?: string): string {
 	const extra = instructions?.trim();
+	// A quoted tag must not end the conversation's block.
+	const quoted = conversation.replace(/<(?=\s*\/?\s*conversation\b)/gi, "&lt;");
 	return [
-		`<conversation>\n${conversation}\n</conversation>\n\n`,
+		`<conversation>\n${quoted}\n</conversation>\n\n`,
 		PROMPT_HEAD,
 		extra ? `\nAdditional Instructions:\n${extra}\n` : "",
 		PROMPT_TAIL,
@@ -104,7 +106,7 @@ export function serialize(messages: readonly Message[]): string {
 	return parts.join("\n\n");
 }
 
-/** What goes in the session: the last <summary> body, or the whole reply when the model wrote no tag. */
+/** What goes in the session: the last <summary> body, or the reply without its analysis when the model wrote no such tag. */
 export function extractSummary(text: string) {
 	let analysisDepth = 0,
 		summaryDepth = 0,
@@ -118,7 +120,6 @@ export function extractSummary(text: string) {
 				summaryDepth += closing ? -1 : 1;
 				if (summaryDepth === 0) {
 					lastSummary = text.slice(summaryStart, match.index).trim();
-					summaryStart = -1;
 				}
 			}
 			continue;
@@ -126,6 +127,9 @@ export function extractSummary(text: string) {
 		if (tag === "analysis") {
 			if (closing) analysisDepth = Math.max(0, analysisDepth - 1);
 			else analysisDepth++;
+		} else if (closing && analysisDepth === 0 && lastSummary !== undefined) {
+			// The close before was only quoted in the summary.
+			lastSummary = text.slice(summaryStart, match.index).trim();
 		} else if (!closing && analysisDepth === 0) {
 			summaryStart = (match.index ?? 0) + match[0].length;
 			summaryDepth = 1;
@@ -133,5 +137,5 @@ export function extractSummary(text: string) {
 	}
 	if (lastSummary !== undefined) return lastSummary;
 	if (summaryDepth > 0 && summaryStart >= 0) return text.slice(summaryStart).trim();
-	return text.trim();
+	return text.replace(/<analysis>[\s\S]*?(?:<\/analysis>|$)/giu, "").trim();
 }
