@@ -33,9 +33,9 @@ export const Cooldowns = defineDoc<{ until: Record<string, number> }>({
 /** Status 402, in no number, amount, time or id. */
 const UNPAID_STATUS =
 	/(?<![a-z0-9_.-]|\d,)402(?![a-z0-9_-]|[.,]\d|\s*(?:ms|s|sec|seconds?|bytes?|chars?|lines?|tokens?)\b)/i;
-/** Money ran out, or more would cost some, in lower case with spaces, `_` and `-` as one space: another model could spend some nobody agreed to. */
+/** Money ran out, or more would cost some, in lower case with spaces, `_`, `:` and dashes as one space: another model could spend some nobody agreed to. */
 const UNPAID =
-	/claude code billing:|usage ?credit|extra ?usage|out of credits|credit ?balance|insufficient ?(?:credits|quota)|spend(?:ing)? ?(?:limit|cap)|zero credit|overage not provisioned|org cap reached/;
+	/claude code billing|usage ?credit|extra ?usage|out of credits|credits are exhausted|add ?credits|credit ?balance|insufficient ?(?:balance|credits|funds|quota)|budget ?exceeded|spend(?:ing)? ?(?:limit|cap)|zero credit|overage not provisioned|org cap reached/;
 const SWITCHABLE = /cool(?:ing)?.?down|quota|usage.?limit|(?<![a-z0-9])529(?![a-z0-9]|[_-][a-z0-9])/i;
 /** A spent quota or limit, which some providers send as a 400 or 403. */
 const SPENT =
@@ -43,13 +43,13 @@ const SPENT =
 const PERMANENT =
 	/(?:\b(?:http(?:\/\d(?:\.\d)?)?|status(?:[\s_-]*code)?|error(?:[\s_-]*code)?|(?<!exit\s)code)["'\s:=]+|^\s*["']?)(?:400|401|403)(?![a-z0-9])(?!(?:\s*(?:ms|s|sec|seconds?|bytes?|chars?|lines?|tokens?)\b))|\b(?:400|401|403)\s+(?:bad[\s_-]*request|invalid[\s_-]*request(?:[\s_-]*error)?)|unauthori[sz]ed|forbidden|invalid.?api.?key|authentication/i;
 
-/** What JSON writes for a line break, a tab or another character. */
-const ESCAPES = /\\+(?:[nrt]|u[0-9a-f]{4})/gi;
+/** What JSON writes for a line break, a tab or another character; tried once for a run of backslashes, however long. */
+const ESCAPES = /(?<!\\)\\+(?:[nrt]|u[0-9a-f]{4})/gi;
 
 /** Whether another model may go on after `error`: a passing failure, or a quota or limit; no refused request, and none for want of money. */
 export function isTransient(error: string): boolean {
 	const said = error.replace(ESCAPES, " ");
-	if (UNPAID_STATUS.test(said) || UNPAID.test(said.toLowerCase().replace(/[\s_-]+/g, " "))) return false;
+	if (UNPAID_STATUS.test(said) || UNPAID.test(said.toLowerCase().replace(/[\s_:\u2010-\u2015-]+/g, " "))) return false;
 	return (
 		SPENT.test(error) ||
 		(!PERMANENT.test(error) &&

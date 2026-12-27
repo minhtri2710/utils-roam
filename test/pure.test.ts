@@ -284,6 +284,21 @@ it("never takes an error about usage credits or extra usage for a passing one, w
 		"overage_not_provisioned",
 		"org_cap_reached",
 		"usage limit reached, see https://claude.ai/settings/extra-usage",
+		"insufficient balance",
+		"Insufficient_Balance",
+		"insufficient funds",
+		"Your credits are exhausted",
+		"Please add credits to go on",
+		"budget exceeded",
+		"token usage: credits are checked later",
+		"usage limit reached, usage: credits",
+		"usage limit reached, extra — usage",
+		"usage limit reached, extra – usage",
+		"usage limit reached, credit—balance",
+		"usage limit reached, extra \\u2014 usage",
+		"spend: limit reached",
+		"insufficient: funds",
+		"budget — exceeded",
 	])
 		for (const error of [said, `429 ${said}`, `400 ${said}`, `503 overloaded\n${said}`, `quota exceeded: ${said}`])
 			assert.ok(!isTransient(error), error);
@@ -291,9 +306,19 @@ it("never takes an error about usage credits or extra usage for a passing one, w
 		"Claude Code API error: Claude usage limit reached. Your limit will reset at 3pm",
 		"429 You've reached your monthly usage limit",
 		"Incomplete Claude Code upstream response (status 429, capture incomplete, upstream said: rate limit)",
-		"429 token usage: credits are checked later",
+		"429 usage limit: reached",
+		"429 usage limit — reached",
+		"429 rate limit: credits left: 5, balance: 3",
+		"429 rate limit: your budget resets at 3pm",
+		"503 overloaded — add a delay",
 	])
 		assert.ok(isTransient(error), error);
+});
+
+it("reads a long error at once, also one of backslashes only", () => {
+	const started = performance.now();
+	for (const unit of ["\\", "a:", " —", "insufficient ", "add "]) isTransient(unit.repeat(200_000));
+	assert.ok(performance.now() - started < 2000);
 });
 
 it("stays on the failed model's level in the active preset, though another preset lists it higher", () => {
