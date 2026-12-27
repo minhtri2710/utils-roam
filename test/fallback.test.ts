@@ -232,6 +232,56 @@ it("leaves a model someone chose while the failing request ran, and does not tak
 	assert.deepEqual(asked, ["faux-1"]);
 });
 
+it("leaves a model someone chose while the compaction before a request failed", async () => {
+	h.respond([
+		fauxAssistantMessage("w".repeat(600_000)),
+		async (...request: Parameters<ReturnType<typeof step>>) => {
+			await choose("faux-thinking", "high");
+			return step(LIMIT)(...request);
+		},
+		step(),
+	]);
+	await h.ask("a long one", context);
+	await h.ask("hello", context);
+	assert.deepEqual(await settled(), { model: "faux-thinking", failure: "model_error" });
+	assert.deepEqual(asked, ["faux-1"], "the summary's request alone");
+	assert.deepEqual(await pick("easy"), ["faux-thinking", "low"], "the model that failed cools down");
+});
+
+it("does not take the model of a compaction someone starts meanwhile for the one a request failed on", async () => {
+	const { durable } = await h.harness(context);
+	const compacting = Promise.withResolvers<void>();
+	let compaction: Promise<unknown> | undefined;
+	h.respond([
+		fauxAssistantMessage("w".repeat(120_000)),
+		async (...request: Parameters<ReturnType<typeof step>>) => {
+			await choose("faux-thinking", "high");
+			const conversation = (await durable.conversation(ROOT_CONVERSATION_ID, context))!;
+			compaction = conversation.compact(undefined, context).then((task) => durable.waitForTask(task, context));
+			await compacting.promise;
+			return step(LIMIT)(...request);
+		},
+		() => {
+			compacting.resolve();
+			return fauxAssistantMessage("summary");
+		},
+		step(),
+	]);
+	await h.ask("a long one", context);
+	await h.ask("hello", context);
+	await compaction;
+	assert.deepEqual(await settled(), { model: "faux-thinking", failure: "model_error" });
+	assert.deepEqual(asked, ["faux-1"]);
+});
+
+it("goes on with the next model when the compaction before a request failed", async () => {
+	h.respond([fauxAssistantMessage("w".repeat(600_000)), step(LIMIT), step(), step()]);
+	await h.ask("a long one", context);
+	await h.ask("hello", context);
+	assert.equal((await settled()).model, "faux-thinking");
+	assert.deepEqual(asked.slice(0, 2), ["faux-1", "faux-thinking"]);
+});
+
 it("leaves a model someone chose while the failing request was still prepared", async () => {
 	const slow = join(dir, "slow");
 	await mkdir(slow);

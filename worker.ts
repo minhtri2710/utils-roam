@@ -13,6 +13,7 @@ import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { ModelProvider, SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import {
 	type Agent,
+	CompactionTask,
 	type ConversationId,
 	chord,
 	defineExtension,
@@ -98,7 +99,7 @@ export default defineFacet((host) => {
 			return at && open.value?.env(at, context);
 		};
 
-		/** The model each conversation's latest request asked: the one a failed run failed on. */
+		/** The model each conversation's latest request, or the compaction it waits for, asked: the one a failed run failed on. */
 		const asked = new Map<ConversationId, Agent["model"]>();
 
 		const idle = new IdleCompaction(
@@ -118,6 +119,14 @@ export default defineFacet((host) => {
 				sections: [codemodeGuide(() => config().codemodeGuide)],
 				hooks: [
 					toolOutput(config, envOf),
+					hook(CompactionTask, {
+						beforeCompact: async (_compaction, api, context) => {
+							// Only one a run waits for ends that run when it fails.
+							const task = await harness()?.durable.getTask(api.taskId, context);
+							if (task?.owner !== undefined) asked.set(api.conversationId, (await api.agent(context)).model);
+							return undefined;
+						},
+					}),
 					compact(config, harness, (spec, api) => {
 						// Only models some conversation of the session runs on are loaded in its worker.
 						const found = resolveModel(
