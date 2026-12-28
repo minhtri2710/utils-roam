@@ -1,6 +1,10 @@
 {
 	"name": "utils-roam",
 	"version": "0.1.0",
+	"description": "Small helpers for the agent: clearer bash and edit results, safer reads in scripts, model fallback, a fuller compaction summary and idle compaction.",
+	"keywords": [
+		"pi-roam-plugin"
+	],
 	"private": true,
 	"type": "module",
 	"license": "MIT",
