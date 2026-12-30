@@ -45,6 +45,8 @@ let dir: string;
 let server: TestServer;
 let h: TestHarness;
 let asked: string[] = [];
+/** What each of those requests sent. */
+let read: string[] = [];
 
 const settings = (value: unknown) => writeFile(join(dir, "pi-utils.json"), JSON.stringify(value));
 
@@ -55,6 +57,7 @@ before(async () => {
 });
 beforeEach(async (t) => {
 	asked = [];
+	read = [];
 	await settings({ levels: LEVELS });
 	h = await testHarness(server, { plugins: [ROOT], settings: "agent thing" }, context);
 	(t as { after(fn: () => Promise<void>): void }).after(() => h.close(context));
@@ -65,8 +68,9 @@ after(async () => {
 	await rm(dir, { recursive: true, force: true });
 });
 
-const step = (error?: string) => (_sent: unknown, _options: unknown, _state: unknown, model: { id: string }) => {
+const step = (error?: string) => (sent: unknown, _options: unknown, _state: unknown, model: { id: string }) => {
 	asked.push(model.id);
+	read.push(JSON.stringify(sent));
 	return error === undefined
 		? fauxAssistantMessage("answered")
 		: fauxAssistantMessage("", { stopReason: "error", errorMessage: error });
@@ -387,4 +391,104 @@ for (const [what, meanwhile, model, failure, thinking] of [
 		);
 		assert.deepEqual(await settled(), { model, failure });
 		assert.equal((await conversation.agent(context)).thinkingLevel, thinking);
+	});
+
+/** The notes of a switch in the conversation, and the kind of the entry before each. */
+async function notes() {
+	const { durable } = await h.harness(context);
+	const { items } = await durable.commit(
+		(tx) => tx.scanEntries({ conversationId: ROOT_CONVERSATION_ID }, 100),
+		context,
+	);
+	return items.filter(({ kind }) => kind === "beowulf.utils.model-switched");
+}
+
+it("notes each switch once for people, also after a restart, and no model reads it", async () => {
+	h.respond([step(`${LIMIT} key sk-secret`), step(), step()]);
+	await h.ask("hello", context);
+	await settled();
+	await h.restart(context);
+	await h.ask("again", context);
+	assert.deepEqual(asked, ["faux-1", "faux-thinking", "faux-thinking"]);
+	const [note, ...more] = await notes();
+	assert.deepEqual(note?.data, { from: "faux-1", to: "faux-thinking", why: "limit" });
+	assert.equal(note?.model, undefined);
+	assert.deepEqual(more, []);
+	for (const sent of read) assert.doesNotMatch(sent, /model-switched|sk-secret|"why"/);
+});
+
+it("tells a passing failure from a limit", async () => {
+	// Pi Roam itself asks again for this one, a few times.
+	h.respond([...Array.from({ length: 4 }, () => step("websocket_connection_limit_reached")), step()]);
+	await h.ask("hello", context);
+	assert.equal((await settled()).model, "faux-thinking");
+	assert.deepEqual(
+		(await notes()).map(({ data }) => data),
+		[{ from: "faux-1", to: "faux-thinking", why: "failed" }],
+	);
+});
+
+it("notes no switch where there was none", async () => {
+	h.respond([step("402 quota exceeded"), step()]);
+	await h.ask("hello", context);
+	await settled();
+	await settings({ levels: LEVELS, modelFallback: { enabled: false } });
+	h.respond([step(LIMIT), step()]);
+	await h.ask("hello", context);
+	assert.equal((await settled()).model, "faux-1");
+	assert.deepEqual(await notes(), []);
+});
+
+for (const [what, meanwhile, noted] of [
+	["chose another model", () => choose("faux-1", "high"), 0],
+	["wrote", () => h.ask("again", context), 1],
+] as const)
+	it(`notes ${noted === 0 ? "no switch" : "the switch once"} when someone ${what} just after it`, async () => {
+		await settings({ levels: LEVELS, modelFallback: { enabled: false } });
+		h.respond([step(LIMIT), step(), step()]);
+		await h.ask("hello", context);
+		await settled();
+		const open = await h.harness(context);
+		const { taskId } = (await open.durable.snapshot(LiveDoc, ROOT_CONVERSATION_ID, context))!.runFailure!;
+		const conversation = (await open.durable.conversation(ROOT_CONVERSATION_ID, context))!;
+		const { model } = await conversation.agent(context);
+		const provider = model!.provider as ProviderId;
+		// The third commit is the one that notes the switch and goes on.
+		let commits = 0;
+		const durable = new Proxy(open.durable, {
+			get: (target, name) => {
+				const value = Reflect.get(target, name, target);
+				if (name === "commit")
+					return async (...args: Parameters<typeof target.commit>) => {
+						commits += 1;
+						if (commits === 3) await meanwhile();
+						return target.commit(...args);
+					};
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		});
+		const held = new Proxy(open, {
+			get: (target, name) => (name === "durable" ? durable : Reflect.get(target, name, target)),
+		});
+		const set = { provider, model: "faux-thinking" };
+		const applied = {
+			known: true,
+			conversations: new Map([[conversationKey(ROOT_CONVERSATION_ID), { model: set }]]),
+		};
+		await fallBack(
+			{
+				config: () => parseConfig(JSON.stringify({ levels: LEVELS })),
+				harness: () => held,
+				settings: constant(applied as never),
+				offers: async () => [{ provider, type: "faux", has: () => true }],
+			},
+			ROOT_CONVERSATION_ID,
+			model,
+			{ kind: "unanswered", reason: "model_error", detail: LIMIT, taskId } as RunEnd,
+			withChordHost(h.host, context),
+		);
+		await settled();
+		assert.equal(commits, 3);
+		assert.equal((await notes()).length, noted);
+		assert.equal(asked.length, 2, "one turn more");
 	});

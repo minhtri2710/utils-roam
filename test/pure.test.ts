@@ -5,8 +5,8 @@ import type { Message } from "@earendil-works/pi-roam/v1/worker";
 import { buildPrompt, extractSummary, serialize } from "../src/compact.ts";
 import { configFile, parseConfig, readConfig } from "../src/config.ts";
 import { collapseCarriageReturns, headTailView, withEditDiff } from "../src/head-tail.ts";
-import { isTransient } from "../src/model-fallback.ts";
-import { levelModel, nextModel, type Offer, resolveModel } from "../src/models.ts";
+import { isLimit, isTransient } from "../src/model-fallback.ts";
+import { levelModel, namesOf, nextModel, type Offer, resolveModel } from "../src/models.ts";
 
 const offer = (provider: string, type: string, ...models: string[]): Offer => ({
 	provider: provider as ProviderId,
@@ -63,6 +63,22 @@ it("resolves a Pi CLI model by provider type, else by its only offer", () => {
 	assert.equal(resolveModel("cliproxyapi/none", offers), undefined);
 });
 
+it("names two models for people, with their providers only where the names are the same", () => {
+	const named = (provider: string, title: string) => ({
+		...offer(provider, "x", "opus", "fable"),
+		title,
+		nameOf: (model: string) => ({ opus: "Opus 5", fable: "Fable 5" })[model],
+	});
+	const offers = [named("p1", "Claude Code"), named("p2", "Proxy"), offer("p3", "x", "luna")];
+	const choice = (provider: string, model: string) => ({ provider, model }) as never;
+	assert.deepEqual(namesOf(offers, choice("p1", "opus"), choice("p2", "fable")), { from: "Opus 5", to: "Fable 5" });
+	assert.deepEqual(namesOf(offers, choice("p1", "opus"), choice("p2", "opus")), {
+		from: "Opus 5 (Claude Code)",
+		to: "Opus 5 (Proxy)",
+	});
+	assert.deepEqual(namesOf(offers, choice("gone", "opus-5"), choice("p3", "luna")), { from: "opus-5", to: "luna" });
+});
+
 it("picks the next model from the failed one's levels, the active preset first, none cooling", () => {
 	const offers = [offer("p", "x", "a", "b", "c", "d")];
 	const failed = resolveModel("x/a", offers)!;
@@ -101,6 +117,60 @@ it("tells passing model errors from refused requests", () => {
 		assert.ok(isTransient(error));
 	for (const error of ["401 unauthorized", "status: 400 bad request", "invalid api key", ""])
 		assert.ok(!isTransient(error), error);
+});
+
+it("says a limit was reached only where the error does", () => {
+	for (const error of [
+		"You have hit your usage limit",
+		"You have hit your ChatGPT usage limit (plus plan). Try again in ~120 min.",
+		"Claude AI usage limit reached|1798592703",
+		"HTTP 403: usage limit has been reached",
+		'{"code":"usage_limit_reached"}',
+		"GoUsageLimitError",
+		"Rate limit reached for gpt-5 in organization org-1",
+		'{"type":"rate_limit_error","message":"This request would exceed your account\'s rate limit."}',
+		"This request would exceed your organization's rate limit",
+		"rate_limit_exceeded",
+		"The model is temporarily rate-limited upstream",
+		"403 Quota exceeded",
+		"You exceeded your current quota, please check your plan",
+		"You have exhausted your capacity on this model. Your quota will reset after 3h.",
+		"429",
+		'429 {"error":{"message":"slow down"}}',
+		"API Error: 429 no body",
+		"Request failed with status code 429",
+		'{\\"status\\":429}',
+		"Too many requests",
+		"too_many_requests: rate limit",
+		"All credentials for model opus are cooling down",
+		"model_cooldown",
+		"Throttling error: Rate exceeded",
+	]) {
+		assert.ok(isTransient(error), error);
+		assert.ok(isLimit(error), error);
+	}
+	for (const error of [
+		"websocket_connection_limit_reached",
+		"Responses websocket connection limit reached",
+		"exceeded request buffer limit while retrying upstream",
+		"504 Gateway Timeout: time limit of 60s exceeded",
+		"503 the rate limiter backend is down",
+		"503 timed out while checking the rate limit",
+		"503 quota service unavailable",
+		"500 server error: unexpected delimiter in stream",
+		"503 see https://example.com/docs/limits",
+		"503 see https://example.com/errors/rate-limit-exceeded",
+		"500 generate limit reached",
+		"ResourceExhausted: out of memory",
+		"429 bytes read, then the connection was lost",
+		"connection lost at line 429",
+		"500 server error, request req_429_abc",
+		"529 overloaded_error",
+		"503 Service Unavailable",
+	]) {
+		assert.ok(isTransient(error), error);
+		assert.ok(!isLimit(error), error);
+	}
 });
 
 it("collapses carriage returns", () => {

@@ -2,8 +2,14 @@
 import type { ModelId, ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import type { Config, LevelEntry } from "./config.ts";
 
-/** A model provider the session holds: its thing's id, its provider type and whether it offers a model. */
-export type Offer = { readonly provider: ProviderId; readonly type: string; readonly has: (model: ModelId) => boolean };
+/** A model provider the session holds: its thing's id, its provider type, whether it offers a model, and their names. */
+export type Offer = {
+	readonly provider: ProviderId;
+	readonly type: string;
+	readonly has: (model: ModelId) => boolean;
+	readonly title?: string;
+	readonly nameOf?: (model: ModelId) => string | undefined;
+};
 export type Choice = { readonly provider: ProviderId; readonly model: ModelId };
 
 /**
@@ -17,6 +23,17 @@ export function resolveModel(spec: string, offers: readonly Offer[]): Choice | u
 	const typed = offering.filter(({ type }) => type === spec.slice(0, slash));
 	const [found, ...more] = typed.length > 0 ? typed : offering;
 	return found === undefined || more.length > 0 ? undefined : { provider: found.provider, model };
+}
+
+/** Both models' names for people; with their providers' where the models' alone are the same. */
+export function namesOf(offers: readonly Offer[], from: Choice, to: Choice): { from: string; to: string } {
+	const name = ({ provider, model }: Choice, isFull: boolean) => {
+		const offer = offers.find((each) => each.provider === provider);
+		const own = offer?.nameOf?.(model) ?? model;
+		return isFull && offer?.title !== undefined ? `${own} (${offer.title})` : own;
+	};
+	const isSame = name(from, false) === name(to, false);
+	return { from: name(from, isSame), to: name(to, isSame) };
 }
 
 export const choiceKey = ({ provider, model }: Choice): string => `${provider}/${model}`;

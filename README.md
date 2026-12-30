@@ -10,7 +10,7 @@ Small helpers for Pi Roam's agent, ported from the Pi CLI extension [pi-utils](h
 | An edit's result includes the diff (at most 3000 characters) | `editDiff` | on |
 | A `read` in a script fails when its result was cut, so a script never takes a part for the whole file | none | always on |
 | Short rules for writing scripts are added to the prompt | `codemodeGuide` | off |
-| After a temporary model error or a usage limit, the session switches to the next model of the same level (the active preset first, then the others) and goes on | `modelFallback` | on |
+| After a temporary model error or a usage limit, the session switches to the next model of the same level (the active preset first, then the others) and goes on; a line in the chat says so | `modelFallback` | on |
 | Compaction uses a more detailed summary prompt | `compact` | off |
 | A large idle conversation is compacted shortly before its prompt cache expires, unless automatic compaction is off in the session's settings | `idleCompact` | on |
 
@@ -43,6 +43,7 @@ A model is written `provider/id`, as in the Pi CLI. It is matched to a model pro
 
 ## Limits
 
+- The line about a switch names both models, not the provider's error. It says a limit was reached only where the error does, such as "usage limit reached", "rate limit exceeded", "quota exceeded", "too many requests", "cooling down" or status 429; for any other error it says the model can't answer right now. A restart or a time-out just after the switch can leave it without its line. Without this plugin, or with a version before the line, old chats open as ever and don't show it.
 - Fallback only starts from a model that is listed in a level. It changes the session's model, and it stays changed. A failed model is skipped for 30 minutes. Subagents do not fall back. A restart of the server just as a run fails can lose the switch; send the message again.
 - An error that says money ran out or more would cost some (status 402, "credit balance", "insufficient credits", "insufficient balance", "insufficient funds", "out of credits", "credits are exhausted", "add credits", "budget exceeded", "insufficient_quota", "spend limit", "spending limit", "usage credits", "extra usage" or "Claude Code billing:") switches no model, on purpose: another model could spend money you did not agree to. A usage limit that only offers usage credits also stops and waits for you. This goes by the words of the error, also with a colon or a dash between them, so a model or path named with them switches nothing either, and a provider that words it otherwise may still cause a switch.
 - An agent with a shell can edit `pi-utils.json`, and with it the levels.
@@ -55,7 +56,6 @@ A model is written `provider/id`, as in the Pi CLI. It is matched to a model pro
 
 - No autocomplete: Pi Roam's composer gives plugins no way to read the draft or show ghost text.
 - No changed description of the `read` tool.
-- No note in the conversation when the model is switched (the session's model setting changes).
 - A level gives its first usable model. It does not spread work by how busy a model is, and `max` is ignored.
 - Rules that are not true in Pi Roam were changed or left out.
 
@@ -65,6 +65,11 @@ A model is written `provider/id`, as in the Pi CLI. It is matched to a model pro
 npm install --ignore-scripts
 mkdir -p node_modules/@earendil-works
 ln -sfn "$(npm root -g)/@earendil-works/pi-roam" node_modules/@earendil-works/pi-roam
+for name in react @types/react; do
+	ln -sfn "$(npm root -g)/@earendil-works/pi-roam/node_modules/$name" "node_modules/$name"
+done
 npm run check
 npm test
 ```
+
+The page test needs Chrome or Chromium; `CHROMIUM_BIN` names one it does not find by itself.

@@ -91,9 +91,15 @@ export default defineFacet((host) => {
 			// Listed only once their models are in.
 			await until(models.complete, (complete) => complete, ctx);
 			const rows = (await withTicks(models, "worker")?.list({}, ctx)) ?? [];
-			return offersBy((provider) => {
+			const listed = offersBy((provider) => {
 				const models = new Set(rows.find((row) => row.provider === provider)?.models.map(({ model }) => model));
 				return (model) => models.has(model);
+			});
+			return listed.map((offer) => {
+				const row = rows.find(({ provider }) => provider === offer.provider);
+				if (row === undefined) return offer;
+				const nameOf: Offer["nameOf"] = (model) => row.models.find((one) => one.model === model)?.name;
+				return { ...offer, title: row.providerName, nameOf };
 			});
 		};
 		const envOf = async (id: ConversationId, context: Context) => {

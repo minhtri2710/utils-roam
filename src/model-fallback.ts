@@ -5,6 +5,7 @@ import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import type { ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import {
 	type Agent,
+	AgentDoc,
 	type AssistantMessage,
 	type ConversationId,
 	chord,
@@ -15,8 +16,9 @@ import {
 } from "@earendil-works/pi-roam/v1/worker";
 import { type OpenHarness, type SessionSettings, topLevel } from "@earendil-works/pi-roam/v1/worker/harness";
 import { utilsPlugin } from "../plugin.ts";
+import { SwitchedEntry } from "../switched.ts";
 import type { Config } from "./config.ts";
-import { type Choice, choiceKey, nextModel, type Offer } from "./models.ts";
+import { type Choice, choiceKey, namesOf, nextModel, type Offer } from "./models.ts";
 
 const COOLDOWN_MS = 30 * 60_000;
 const SWITCH_MS = 30_000;
@@ -42,6 +44,25 @@ const SPENT =
 	/(?:quota|usage.?limits?)\s+(?:(?:has|have|is|was)\s+(?:been\s+)?)?(?:exceeded|reached)|(?:exceeded|reached)\b[^.,;:]{0,40}\b(?:quota|usage.?limits?)/i;
 const PERMANENT =
 	/(?:\b(?:http(?:\/\d(?:\.\d)?)?|status(?:[\s_-]*code)?|error(?:[\s_-]*code)?|(?<!exit\s)code)["'\s:=]+|^\s*["']?)(?:400|401|403)(?![a-z0-9])(?!(?:\s*(?:ms|s|sec|seconds?|bytes?|chars?|lines?|tokens?)\b))|\b(?:400|401|403)\s+(?:bad[\s_-]*request|invalid[\s_-]*request(?:[\s_-]*error)?)|unauthori[sz]ed|forbidden|invalid.?api.?key|authentication/i;
+
+/** What an error says when a limit was reached; anything else that mentions one, as a dropped connection may, is none. */
+const LIMITED = new RegExp(
+	[
+		// "usage limit has been reached", "rate_limit_exceeded", "Quota exceeded"
+		String.raw`(?:usage[\s_-]*limits?|(?<![a-z])rate[\s_-]*limits?|quota(?:[\s_-]*limits?)?)[\s_-]+(?:(?:has|have|is|was)\s+(?:been\s+)?)?(?:reached|exceeded|exhausted|hit)\b`,
+		// "hit your ChatGPT usage limit", "exceed your account's rate limit", "exceeded your current quota"
+		String.raw`\b(?:hit|reached|exceed(?:ed|s)?|exhausted)\s+(?:(?:your|the|its|this|account(?:'s)?|organi[sz]ation(?:'s)?|chatgpt|claude|codex|plan|current|daily|weekly|monthly|hourly)\s+){0,4}(?:(?:usage|rate|quota)[\s_-]*limits?|quota)\b`,
+		String.raw`usage_?limit_?error|(?<![a-z])rate_?limit_?error|\b(?:is|are|was|been|being|temporarily)\s+rate[\s-]limited\b|\bquota will reset\b`,
+		String.raw`(?<![a-z])too[\s_-]many[\s_-]requests|model_cooldown|\bcooling[\s_-]down\b|\b(?:in|on)\s+cool-?down\b|^\s*throttling error:|\brate exceeded\b`,
+		// The status, at the start or named as one
+		String.raw`(?:^\s*["'(]?|(?:\bhttp(?:\/\d(?:\.\d)?)?|status(?:[\s_-]*code)?|error(?:[\s_-]*code)?|(?<!exit\s)\bcode)["'\\\s:=(]+)429(?![a-z0-9_-]|[.,]\d|\s*(?:ms|s|sec|seconds?|bytes?|chars?|lines?|tokens?)\b)`,
+	].join("|"),
+	"i",
+);
+const LINKS = /https?:\/\/[^\s"'<>]+/gi;
+
+/** Whether `error`, one another model may go on after, says that a limit was reached; in doubt it doesn't. */
+export const isLimit = (error: string): boolean => LIMITED.test(error.replace(LINKS, " "));
 
 /** What JSON writes for a line break, a tab or another character; tried once for a run of backslashes, however long. */
 const ESCAPES = /(?<!\\)\\+(?:[nrt]|u[0-9a-f]{4})/gi;
@@ -98,7 +119,8 @@ export async function fallBack(
 	if (!(await topLevel({ commit: durable.commit.bind(durable), conversationId: id }, context))) return;
 	// Someone chose another model while the request ran: that one did not fail, and it is their choice.
 	if (failed.provider !== agent.model.provider || failed.model !== agent.model.modelId) return;
-	const next = nextModel(presets, await sources.offers(context), failed, (key) => cooling.has(key));
+	const offers = await sources.offers(context);
+	const next = nextModel(presets, offers, failed, (key) => cooling.has(key));
 	const configure = open.objects && withTicks(open.objects.agent, "configure");
 	if (next === undefined || configure === undefined) return;
 	// Someone went on or chose a model while the offers were read: theirs stays.
@@ -126,10 +148,16 @@ export async function fallBack(
 		reportError("utils: the fallback model was not applied", new Error(choiceKey(next)), context);
 		return;
 	}
+	const why = isLimit(end.detail ?? "") ? "limit" : "failed";
+	const data = { ...namesOf(offers, failed, next), why } as const;
 	await durable.commit(async (tx) => {
 		const live = await tx.doc(LiveDoc, id);
+		const { model: now } = await tx.doc(AgentDoc, id);
 		// Someone retried, stopped or wrote meanwhile: theirs goes first.
-		if (live.run !== undefined || live.runFailure?.taskId !== end.taskId) return;
-		await conversation.admit(tx, { type: "continue" });
+		if (live.run === undefined && live.runFailure?.taskId === end.taskId)
+			await conversation.admit(tx, { type: "continue" });
+		// Told in the same commit, so once; not when someone chose another model meanwhile. The answer comes after it.
+		if (now?.provider === model.provider && now.modelId === model.model)
+			await tx.appendEntry(SwitchedEntry, id, { data });
 	}, context);
 }

@@ -4,6 +4,7 @@
 
 ### Added
 
+- A line in the chat when model fallback switched the model: from which, to which, and whether a limit or a passing failure was the cause. In English and Vietnamese, for people only: no model reads it.
 - Swarm, Orchestrator and Teamwork can name a level and get its model from here (`contract.worker.ts`). A model that just failed is passed over, also when it failed in a subagent or with model fallback off.
 
 ### Changed
