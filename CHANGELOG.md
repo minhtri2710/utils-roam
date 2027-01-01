@@ -21,6 +21,7 @@
 - Model fallback leaves the session alone when you go on or choose a model while it looks for the next one.
 - Model fallback leaves a model you choose while a compaction runs that a message waits for, also when that compaction fails, and no longer takes it for the failed one.
 - Model fallback also starts on a spent quota or usage limit sent as a 400 or 403, and no longer on a request id with 529 in it.
+- A model switch that a restart or a time-out cut off gets its line in the chat with the next message; it used to get none.
 - Model fallback stays on the level the first preset lists the failed model in, also when another preset lists it higher.
 - The own compaction prompt keeps a quoted `</conversation>` from ending the conversation. The summary no longer keeps the analysis when the model wrote no summary tag, nor stops at a quoted `</summary>`.
 

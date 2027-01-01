@@ -439,6 +439,55 @@ it("notes no switch where there was none", async () => {
 	assert.deepEqual(await notes(), []);
 });
 
+for (const [what, before, noted] of [
+	["with the next message", async () => {}, 1],
+	["not when someone chose another model since", () => choose("faux-1", "high"), 0],
+] as const)
+	it(`notes a switch that a restart cut off: ${what}`, async () => {
+		await settings({ levels: LEVELS, modelFallback: { enabled: false } });
+		h.respond([step(LIMIT), step(), step()]);
+		await h.ask("hello", context);
+		await settled();
+		const open = await h.harness(context);
+		const { taskId } = (await open.durable.snapshot(LiveDoc, ROOT_CONVERSATION_ID, context))!.runFailure!;
+		const conversation = (await open.durable.conversation(ROOT_CONVERSATION_ID, context))!;
+		const { model } = await conversation.agent(context);
+		const provider = model!.provider as ProviderId;
+		// The model is set, and nothing after it happens any more.
+		const held = new Proxy(open, {
+			get: (target, name) =>
+				name === "ready" ? () => Promise.reject(new Error("worker gone")) : Reflect.get(target, name, target),
+		});
+		const applied = {
+			known: true,
+			conversations: new Map([
+				[conversationKey(ROOT_CONVERSATION_ID), { model: { provider, model: "faux-thinking" } }],
+			]),
+		};
+		const cut = fallBack(
+			{
+				config: () => parseConfig(JSON.stringify({ levels: LEVELS })),
+				harness: () => held,
+				settings: constant(applied as never),
+				offers: async () => [{ provider, type: "faux", has: () => true }],
+			},
+			ROOT_CONVERSATION_ID,
+			model,
+			{ kind: "unanswered", reason: "model_error", detail: LIMIT, taskId } as RunEnd,
+			withChordHost(h.host, context),
+		);
+		await assert.rejects(cut, /worker gone/);
+		await h.restart(context);
+		await before();
+		await h.ask("again", context);
+		await h.ask("and again", context);
+		assert.deepEqual(asked.slice(1), Array(2).fill(noted === 1 ? "faux-thinking" : "faux-1"));
+		assert.deepEqual(
+			(await notes()).map(({ data }) => data),
+			Array(noted).fill({ from: "faux-1", to: "faux-thinking", why: "limit" }),
+		);
+	});
+
 for (const [what, meanwhile, noted] of [
 	["chose another model", () => choose("faux-1", "high"), 0],
 	["wrote", () => h.ask("again", context), 1],
@@ -453,7 +502,7 @@ for (const [what, meanwhile, noted] of [
 		const conversation = (await open.durable.conversation(ROOT_CONVERSATION_ID, context))!;
 		const { model } = await conversation.agent(context);
 		const provider = model!.provider as ProviderId;
-		// The third commit is the one that notes the switch and goes on.
+		// The fourth commit is the one that notes the switch and goes on.
 		let commits = 0;
 		const durable = new Proxy(open.durable, {
 			get: (target, name) => {
@@ -461,7 +510,7 @@ for (const [what, meanwhile, noted] of [
 				if (name === "commit")
 					return async (...args: Parameters<typeof target.commit>) => {
 						commits += 1;
-						if (commits === 3) await meanwhile();
+						if (commits === 4) await meanwhile();
 						return target.commit(...args);
 					};
 				return typeof value === "function" ? value.bind(target) : value;
@@ -488,7 +537,7 @@ for (const [what, meanwhile, noted] of [
 			withChordHost(h.host, context),
 		);
 		await settled();
-		assert.equal(commits, 3);
+		assert.equal(commits, 4);
 		assert.equal((await notes()).length, noted);
 		assert.equal(asked.length, 2, "one turn more");
 	});

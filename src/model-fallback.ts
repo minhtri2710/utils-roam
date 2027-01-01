@@ -10,13 +10,15 @@ import {
 	type ConversationId,
 	chord,
 	defineDoc,
+	type Harness,
 	isRetryableAssistantError,
 	LiveDoc,
 	type RunEnd,
+	type Tx,
 } from "@earendil-works/pi-roam/v1/worker";
 import { type OpenHarness, type SessionSettings, topLevel } from "@earendil-works/pi-roam/v1/worker/harness";
 import { utilsPlugin } from "../plugin.ts";
-import { SwitchedEntry } from "../switched.ts";
+import { type Switched, SwitchedEntry } from "../switched.ts";
 import type { Config } from "./config.ts";
 import { type Choice, choiceKey, namesOf, nextModel, type Offer } from "./models.ts";
 
@@ -31,6 +33,37 @@ export const Cooldowns = defineDoc<{ until: Record<string, number> }>({
 	initial: () => ({ until: {} }),
 	checkpointWhen: () => true,
 });
+
+/** A switch under way: its line, and the model it sets. What cuts it off leaves it here for the next request to tell. */
+const Switching = defineDoc<{ now?: Switched & { provider: string; model: string } }>({
+	kind: utilsPlugin.id("switching"),
+	version: 1,
+	scope: "conversation",
+	history: "latest",
+	fork: "initial",
+	initial: () => ({}),
+	checkpointWhen: () => true,
+});
+
+/** Writes the line of the switch under way, once; none when someone chose another model meanwhile. */
+async function tellSwitch(tx: Tx, id: ConversationId): Promise<void> {
+	const doc = await tx.doc(Switching, id);
+	if (doc.now === undefined) return;
+	const { provider, model, ...data } = doc.now;
+	delete doc.now;
+	const { model: now } = await tx.doc(AgentDoc, id);
+	if (now?.provider === provider && now.modelId === model) await tx.appendEntry(SwitchedEntry, id, { data });
+}
+
+/** Writes the line of a switch that a restart or a time-out cut off. */
+export async function tellCutOff(
+	durable: Pick<Harness, "commit" | "snapshot">,
+	id: ConversationId,
+	context: Context,
+): Promise<void> {
+	if ((await durable.snapshot(Switching, id, context))?.now === undefined) return;
+	await durable.commit((tx) => tellSwitch(tx, id), context);
+}
 
 /** Status 402, in no number, amount, time or id. */
 const UNPAID_STATUS =
@@ -132,6 +165,11 @@ export async function fallBack(
 
 	const key = conversationKey(id);
 	const model = { provider: next.provider, model: next.model, thinking: next.thinking ?? agent.thinkingLevel };
+	const why = isLimit(end.detail ?? "") ? "limit" : "failed";
+	const line = { ...namesOf(offers, failed, next), why } as const;
+	await durable.commit(async (tx) => {
+		(await tx.doc(Switching, id)).now = { ...line, provider: model.provider, model: model.model };
+	}, context);
 	await chord((ctx) => configure.setModel({ conversation: key, model }, ctx), context);
 	// The run goes on only once this worker runs the conversation on the new model.
 	await until(
@@ -148,16 +186,12 @@ export async function fallBack(
 		reportError("utils: the fallback model was not applied", new Error(choiceKey(next)), context);
 		return;
 	}
-	const why = isLimit(end.detail ?? "") ? "limit" : "failed";
-	const data = { ...namesOf(offers, failed, next), why } as const;
 	await durable.commit(async (tx) => {
 		const live = await tx.doc(LiveDoc, id);
-		const { model: now } = await tx.doc(AgentDoc, id);
 		// Someone retried, stopped or wrote meanwhile: theirs goes first.
 		if (live.run === undefined && live.runFailure?.taskId === end.taskId)
 			await conversation.admit(tx, { type: "continue" });
-		// Told in the same commit, so once; not when someone chose another model meanwhile. The answer comes after it.
-		if (now?.provider === model.provider && now.modelId === model.model)
-			await tx.appendEntry(SwitchedEntry, id, { data });
+		// Told in the same commit, so once. The answer comes after it.
+		await tellSwitch(tx, id);
 	}, context);
 }
