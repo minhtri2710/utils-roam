@@ -37,7 +37,7 @@ import { codemodeGuide } from "./src/codemode-guide.ts";
 import { compact } from "./src/compact.ts";
 import { type Config, configFile, parseConfig, readConfig } from "./src/config.ts";
 import { IdleCompaction } from "./src/idle-compact.ts";
-import { Cooldowns, fallBack } from "./src/model-fallback.ts";
+import { Cooldowns, fallBack, tellCutOff } from "./src/model-fallback.ts";
 import { levelModel, type Offer, resolveModel } from "./src/models.ts";
 import { toolOutput } from "./src/tool-output.ts";
 
@@ -110,6 +110,9 @@ export default defineFacet((host) => {
 		/** The model each conversation's latest request, or the compaction it waits for, asked: the one a failed run failed on. */
 		const asked = new Map<ConversationId, Agent["model"]>();
 
+		/** The conversations whose switch runs in this worker: it writes its own line. */
+		const switching = new Set<ConversationId>();
+
 		const idle = new IdleCompaction(
 			config,
 			harness,
@@ -147,10 +150,13 @@ export default defineFacet((host) => {
 					hook(GenerationTask, {
 						beforeRequest: async (_request, api, context) => {
 							idle.cancel(api.conversationId);
+							const durable = harness()?.durable;
 							// The request's own model: the conversation's may be a newer choice already.
-							const { state } = (await harness()?.durable.getTask(api.taskId, context)) ?? {};
+							const { state } = (await durable?.getTask(api.taskId, context)) ?? {};
 							const checkpoint = state?.checkpoint as GenerationCheckpoint | undefined;
 							asked.set(api.conversationId, checkpoint?.phase === "request" ? checkpoint.model : undefined);
+							if (durable !== undefined && !switching.has(api.conversationId))
+								await tellCutOff(durable, api.conversationId, context);
 							return undefined;
 						},
 						onRunEnd: async (end, api, context) => {
@@ -164,7 +170,12 @@ export default defineFacet((host) => {
 								settings,
 								offers: (context: Context) => chord(offers, context),
 							};
-							await fallBack(sources, id, failed, end, context);
+							switching.add(id);
+							try {
+								await fallBack(sources, id, failed, end, context);
+							} finally {
+								switching.delete(id);
+							}
 						},
 					}),
 				],
