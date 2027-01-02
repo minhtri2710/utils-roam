@@ -1,4 +1,4 @@
-// Reads the Pi CLI's pi-utils.json; never writes it. The checks and defaults are pi-utils' own.
+// Reads the Pi CLI's pi-utils.json (preset-file.ts writes its presets). The checks and defaults are pi-utils' own.
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -101,8 +101,11 @@ function levelsOf(value: unknown, at: string): LevelEntry[][] {
 	});
 }
 
+/** A model as the file names it: `provider/id`. */
+export const MODEL_SPEC = /^[^\s/]+\/\S+$/;
+
 function modelSpec(value: unknown, at: string): string {
-	if (typeof value !== "string" || !/^[^\s/]+\/\S+$/.test(value)) throw new Error(`${at} must be "provider/id"`);
+	if (typeof value !== "string" || !MODEL_SPEC.test(value)) throw new Error(`${at} must be "provider/id"`);
 	return value;
 }
 

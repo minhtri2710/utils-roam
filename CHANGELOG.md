@@ -4,11 +4,13 @@
 
 ### Added
 
+- Model presets in Pi's Settings, for its owners: the presets and the models of each level, saved to the `pi-utils.json` the Pi CLI uses. In English and Vietnamese.
 - A line in the chat when model fallback switched the model: from which, to which, and whether a limit or a passing failure was the cause. In English and Vietnamese, for people only: no model reads it.
 - Swarm, Orchestrator and Teamwork can name a level and get its model from here (`contract.worker.ts`). A model that just failed is passed over, also when it failed in a subagent or with model fallback off.
 
 ### Changed
 
+- Needs Pi Roam 1.12.0 or later: the presets' page asks it for each model's thinking levels.
 - Model fallback no longer starts on an error that says money ran out (status 402, "credit balance", "insufficient credits", "insufficient balance", "insufficient funds", "out of credits", "credits are exhausted", "add credits", "budget exceeded", "insufficient_quota", "spend limit" or "spending limit") or that mentions usage credits or extra usage, whatever else the error says.
 - Idle compaction no longer runs while automatic compaction is off in the session's settings, such as `compaction.enabled: false` that Pi CLI config takes over. Compacting by hand still works.
 
