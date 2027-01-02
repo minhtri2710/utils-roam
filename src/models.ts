@@ -12,17 +12,19 @@ export type Offer = {
 };
 export type Choice = { readonly provider: ProviderId; readonly model: ModelId };
 
-/**
- * The one provider offering the model: of the named type when any is, else of any type (a compatible endpoint keeps no
- * Pi CLI name). None or several: `undefined`.
- */
-export function resolveModel(spec: string, offers: readonly Offer[]): Choice | undefined {
+/** The providers offering the model: of the named type when any is, else of any type (a compatible endpoint keeps no Pi CLI name). */
+export function offering(spec: string, offers: readonly Offer[]): Choice[] {
 	const slash = spec.indexOf("/");
 	const model = spec.slice(slash + 1) as ModelId;
-	const offering = offers.filter(({ has }) => has(model));
-	const typed = offering.filter(({ type }) => type === spec.slice(0, slash));
-	const [found, ...more] = typed.length > 0 ? typed : offering;
-	return found === undefined || more.length > 0 ? undefined : { provider: found.provider, model };
+	const all = offers.filter(({ has }) => has(model));
+	const typed = all.filter(({ type }) => type === spec.slice(0, slash));
+	return (typed.length > 0 ? typed : all).map(({ provider }) => ({ provider, model }));
+}
+
+/** The one provider offering the model. None or several: `undefined`. */
+export function resolveModel(spec: string, offers: readonly Offer[]): Choice | undefined {
+	const [found, ...more] = offering(spec, offers);
+	return more.length > 0 ? undefined : found;
 }
 
 /** Both models' names for people; with their providers' where the models' alone are the same. */
